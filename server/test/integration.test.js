@@ -249,6 +249,38 @@ test('admin actions end the sessions of the account at once', async () => {
   }
 });
 
+test('an admin cannot lock themselves out through their own account', async () => {
+  assert.equal((await login('boss')).status, 200);
+  const row = async () => (await pool.query(
+    `SELECT id, password, role, is_active, must_change_password FROM public.users WHERE username = 'boss'`)).rows[0];
+  const before = await row();
+  // by row number (what the admin page sends) and by user_id
+  for (const key of [before.id, 'boss'].filter(Boolean)) {
+    const attempts = {
+      temp: send(`/api/admin/users/${key}/temp-password`, 'boss', 'POST'),
+      generate: send(`/api/admin/users/${key}/generate-temp-password`, 'boss', 'POST'),
+      role: send(`/api/admin/users/${key}/role`, 'boss', 'PATCH', { role: 'user' }),
+      deactivate: send(`/api/admin/users/${key}/status`, 'boss', 'PATCH', { is_active: false }),
+      remove: send(`/api/admin/users/${key}`, 'boss', 'DELETE'),
+    };
+    for (const [name, attempt] of Object.entries(attempts)) {
+      assert.equal((await attempt).status, 400, `${name} on ${key}`);
+    }
+  }
+  assert.deepEqual(await row(), before, 'nothing about the account changed');
+  assert.equal(await probe('boss'), 200, 'the admin stays signed in');
+});
+
+test('an admin can still set their own password to one they know', async () => {
+  await addUser('chief', { role: 'admin', city: null });
+  assert.equal((await login('chief')).status, 200);
+  const next = 'Chosen-9-password!';
+  assert.equal((await send('/api/admin/users/chief/reset-password', 'chief', 'PATCH', { new_password: next })).status, 200);
+  assert.equal(await probe('chief'), 401, 'signed out');
+  const response = await login('chief', { password: next });
+  assert.equal(response.status, 200);
+});
+
 test('a temporary password allows only choosing a new one', async () => {
   await addUser('fresh', { must_change_password: true });
   assert.equal((await login('fresh')).status, 200);

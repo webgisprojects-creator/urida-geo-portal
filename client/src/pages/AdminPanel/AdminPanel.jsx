@@ -34,7 +34,7 @@ export default function AdminPanel() {
   const [roleForm, setRoleForm] = useState({ userKey: "", username: "", role: "user" });
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [resetFormError, setResetFormError] = useState("");
-  const [resetForm, setResetForm] = useState({ userKey: "", username: "", password: "" });
+  const [resetForm, setResetForm] = useState({ userKey: "", username: "", password: "", confirm: "" });
   // Set once reset-password succeeds so the modal can explain what happens
   // next (must_change_password is always set by this endpoint — see
   // adminRoutes.js) instead of just silently closing with no indication
@@ -445,6 +445,8 @@ export default function AdminPanel() {
       userKey: key,
       username: getDisplayName(u),
       password: "",
+      confirm: "",
+      isSelf: isSelfRow(u),
     });
     setResetFormError("");
     setResetSuccessUsername("");
@@ -461,6 +463,19 @@ export default function AdminPanel() {
     }
     if (newPassword.length < 6) {
       setResetFormError("Password must be at least 6 characters");
+      return;
+    }
+    // A typing mistake here would set a password nobody knows.
+    if (newPassword !== resetForm.confirm) {
+      setResetFormError("The two passwords do not match");
+      return;
+    }
+    if (
+      resetForm.isSelf &&
+      !window.confirm(
+        "This is your own account.\n\nYou will be signed out. Sign in with the new password, then choose your final password. Continue?"
+      )
+    ) {
       return;
     }
     const reset = await runAction(`pass-${key}`, async () => {
@@ -506,6 +521,10 @@ export default function AdminPanel() {
   const handleGenerateTempPassword = async (u) => {
     const key = getUserKey(u);
     if (!key) return;
+    const confirmed = window.confirm(
+      `Create a temporary password for ${getDisplayName(u)}?\n\nTheir current password will stop working and they will be signed out.`
+    );
+    if (!confirmed) return;
     setTempPasswordError("");
     setTempPasswordData({
       userKey: key,
@@ -637,8 +656,9 @@ export default function AdminPanel() {
                 </button>
                 <button
                   type="button"
-                  disabled={isDeleted || isInactive || roleBusy || statusBusy}
+                  disabled={isDeleted || isInactive || roleBusy || statusBusy || isSelf}
                   onClick={() => handleRoleUpdate(u)}
+                  title={isSelf ? "You cannot change your own role" : ""}
                 >
                   Permissions
                 </button>
@@ -651,8 +671,9 @@ export default function AdminPanel() {
                 </button>
                 <button
                   type="button"
-                  disabled={isDeleted || isInactive || tempPassBusy || statusBusy}
+                  disabled={isDeleted || isInactive || tempPassBusy || statusBusy || isSelf}
                   onClick={() => handleGenerateTempPassword(u)}
+                  title={isSelf ? "Not available on your own account. Use Reset Password." : ""}
                 >
                   {tempPassBusy ? "Generating..." : "Temp Password"}
                 </button>
@@ -1024,6 +1045,19 @@ export default function AdminPanel() {
                   value={resetForm.password}
                   onChange={(e) => setResetForm((prev) => ({ ...prev, password: e.target.value }))}
                   placeholder="Enter new password"
+                  autoComplete="new-password"
+                  required
+                />
+              </label>
+              <label>
+                Confirm New Password
+                <input
+                  type="password"
+                  minLength={6}
+                  value={resetForm.confirm}
+                  onChange={(e) => setResetForm((prev) => ({ ...prev, confirm: e.target.value }))}
+                  placeholder="Type the new password again"
+                  autoComplete="new-password"
                   required
                 />
               </label>
@@ -1042,7 +1076,7 @@ export default function AdminPanel() {
         </div>
       )}
       {tempPasswordModalOpen && (
-        <div className="admin-modal-overlay" onClick={() => setTempPasswordModalOpen(false)}>
+        <div className="admin-modal-overlay">
           <div className="admin-modal" onClick={(e) => e.stopPropagation()}>
             <div className="admin-modal-header">
               <h3>Temporary Password</h3>
