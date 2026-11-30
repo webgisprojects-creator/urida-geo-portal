@@ -34,7 +34,7 @@ export default function AdminPanel() {
   const [roleForm, setRoleForm] = useState({ userKey: "", username: "", role: "user" });
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [resetFormError, setResetFormError] = useState("");
-  const [resetForm, setResetForm] = useState({ userKey: "", username: "", password: "" });
+  const [resetForm, setResetForm] = useState({ userKey: "", username: "", password: "", confirm: "" });
   // Set once reset-password succeeds so the modal can explain what happens
   // next (must_change_password is always set by this endpoint — see
   // adminRoutes.js) instead of just silently closing with no indication
@@ -445,6 +445,7 @@ export default function AdminPanel() {
       userKey: key,
       username: getDisplayName(u),
       password: "",
+      confirm: "",
       isSelf: isSelfRow(u),
     });
     setResetFormError("");
@@ -462,6 +463,11 @@ export default function AdminPanel() {
     }
     if (newPassword.length < 6) {
       setResetFormError("Password must be at least 6 characters");
+      return;
+    }
+    // A typing mistake here would set a password nobody knows.
+    if (newPassword !== resetForm.confirm) {
+      setResetFormError("The two passwords do not match");
       return;
     }
     if (
@@ -1039,6 +1045,19 @@ export default function AdminPanel() {
                   value={resetForm.password}
                   onChange={(e) => setResetForm((prev) => ({ ...prev, password: e.target.value }))}
                   placeholder="Enter new password"
+                  autoComplete="new-password"
+                  required
+                />
+              </label>
+              <label>
+                Confirm New Password
+                <input
+                  type="password"
+                  minLength={6}
+                  value={resetForm.confirm}
+                  onChange={(e) => setResetForm((prev) => ({ ...prev, confirm: e.target.value }))}
+                  placeholder="Type the new password again"
+                  autoComplete="new-password"
                   required
                 />
               </label>
