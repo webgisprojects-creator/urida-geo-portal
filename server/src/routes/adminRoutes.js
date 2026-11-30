@@ -334,6 +334,24 @@ const endSessionsOf = async (tableRef, selected, userId) => {
   await endSessions(rows);
 };
 
+// True when the account an action points at is the signed-in admin's own.
+const isOwnAccount = async (req, tableRef, selected, userId) => {
+  const columns = [];
+  if (selected.user_id) columns.push(`${quoteIdentifier(selected.user_id)}::text AS user_id`);
+  if (selected.username) columns.push(`${quoteIdentifier(selected.username)}::text AS username`);
+  if (!columns.length) return false;
+  const { rows } = await pool.query(
+    `SELECT ${columns.join(", ")} FROM ${tableRef} WHERE ${buildLookupClause(selected, "$1")}`,
+    [userId]
+  );
+  const ownId = String(req.user?.user_id || "").trim();
+  const ownName = String(req.user?.username || "").trim().toLowerCase();
+  return rows.some((row) =>
+    (ownId && String(row.user_id || "").trim() === ownId) ||
+    (ownName && String(row.username || "").trim().toLowerCase() === ownName)
+  );
+};
+
 router.patch("/users/:userId/status", async (req, res) => {
   try {
     const userId = String(req.params.userId || "").trim();
@@ -346,32 +364,8 @@ router.patch("/users/:userId/status", async (req, res) => {
     const whereClause = buildLookupClause(selected, "$1");
     if (!whereClause) return res.status(400).json({ error: "No id column found in users table" });
 
-    if (!isActive) {
-      const identityCols = [];
-      if (selected.id) identityCols.push(`${quoteIdentifier(selected.id)}::text AS row_id`);
-      if (selected.user_id) identityCols.push(`${quoteIdentifier(selected.user_id)}::text AS row_user_id`);
-      if (selected.username) identityCols.push(`${quoteIdentifier(selected.username)}::text AS row_username`);
-      if (identityCols.length > 0) {
-        const selfSql = `
-          SELECT ${identityCols.join(", ")}
-          FROM ${tableRef}
-          WHERE ${whereClause}
-          LIMIT 1
-        `;
-        const selfRes = await pool.query(selfSql, [userId]);
-        const row = selfRes.rows[0];
-        const tokenUserId = String(req.user?.user_id || "").trim();
-        const tokenUsername = String(req.user?.username || "").trim().toLowerCase();
-        const rowId = String(row?.row_id || "").trim();
-        const rowUserId = String(row?.row_user_id || "").trim();
-        const rowUsername = String(row?.row_username || "").trim().toLowerCase();
-        const isSelf =
-          (tokenUserId && (tokenUserId === rowId || tokenUserId === rowUserId)) ||
-          (tokenUsername && tokenUsername === rowUsername);
-        if (isSelf) {
-          return res.status(400).json({ error: "You cannot deactivate your own active account" });
-        }
-      }
+    if (!isActive && await isOwnAccount(req, tableRef, selected, userId)) {
+      return res.status(400).json({ error: "You cannot deactivate your own active account" });
     }
     const values = [userId, isActive];
     const setParts = [`${quoteIdentifier(selected.is_active)} = $2`];
@@ -409,6 +403,9 @@ router.patch("/users/:userId/role", async (req, res) => {
     }
     const whereClause = buildLookupClause(selected, "$2");
     if (!whereClause) return res.status(400).json({ error: "No id column found in users table" });
+    if (await isOwnAccount(req, tableRef, selected, userId)) {
+      return res.status(400).json({ error: "You cannot change your own role" });
+    }
     const values = [nextRole, userId];
     const setParts = [`${quoteIdentifier(selected.role)} = $1`];
     if (selected.updated_at) {
@@ -531,6 +528,11 @@ const handleGenerateTempPassword = async (req, res) => {
     // $1 is the new password hash, $2 the user
     const whereClause = buildLookupClause(selected, "$2");
     if (!whereClause) return res.status(400).json({ error: "No id column found in users table" });
+    // A temporary password is shown once and ends the account's sessions, so on
+    // one's own account it signs the admin out before it can be read.
+    if (await isOwnAccount(req, tableRef, selected, userId)) {
+      return res.status(400).json({ error: "You cannot create a temporary password for your own account. Use Reset Password to set one you know." });
+    }
     const tempPassword = generateTemporaryPassword(12);
     const hashed = await bcrypt.hash(tempPassword, 10);
     const values = [hashed, userId];
@@ -575,30 +577,8 @@ router.delete("/users/:userId", async (req, res) => {
     const whereClause = buildLookupClause(selected, "$2");
     if (!whereClause) return res.status(400).json({ error: "No id column found in users table" });
 
-    const identityCols = [];
-    if (selected.id) identityCols.push(`${quoteIdentifier(selected.id)}::text AS row_id`);
-    if (selected.user_id) identityCols.push(`${quoteIdentifier(selected.user_id)}::text AS row_user_id`);
-    if (selected.username) identityCols.push(`${quoteIdentifier(selected.username)}::text AS row_username`);
-    if (identityCols.length > 0) {
-      const selfSql = `
-        SELECT ${identityCols.join(", ")}
-        FROM ${tableRef}
-        WHERE ${buildLookupClause(selected, "$1")}
-        LIMIT 1
-      `;
-      const selfRes = await pool.query(selfSql, [userId]);
-      const row = selfRes.rows[0];
-      const tokenUserId = String(req.user?.user_id || "").trim();
-      const tokenUsername = String(req.user?.username || "").trim().toLowerCase();
-      const rowId = String(row?.row_id || "").trim();
-      const rowUserId = String(row?.row_user_id || "").trim();
-      const rowUsername = String(row?.row_username || "").trim().toLowerCase();
-      const isSelf =
-        (tokenUserId && (tokenUserId === rowId || tokenUserId === rowUserId)) ||
-        (tokenUsername && tokenUsername === rowUsername);
-      if (isSelf) {
-        return res.status(400).json({ error: "You cannot delete your own account" });
-      }
+    if (await isOwnAccount(req, tableRef, selected, userId)) {
+      return res.status(400).json({ error: "You cannot delete your own account" });
     }
 
     const selectCols = [];
