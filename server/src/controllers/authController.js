@@ -5,10 +5,11 @@ import path from 'path';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { pool } from '../config/db.js';
-import { blacklistToken, storeActiveToken, clearActiveTokensForUser, getSessionIssuedAt, enforceSessionLimit, updateActiveTokenStatus, ensureActiveTokensTable, parseCookies, getClientIp } from '../middleware/authMiddleware.js';
+import { blacklistToken, storeActiveToken, clearActiveTokensForUser, getSessionIssuedAt, openSession, endSession, rotateSession, ensureActiveTokensTable, parseCookies, getClientIp } from '../middleware/authMiddleware.js';
 import { saveCaptcha, takeCaptcha, readCaptchaAnswer } from '../utils/captchaStore.js';
 import { renderCaptchaPng, CAPTCHA_CHARS } from '../utils/captchaImage.js';
 import { buildCaptchaWav } from '../utils/captchaAudio.js';
+import { tokenLifetimeMs } from '../utils/sessionLimits.js';
 
 // One account, up to this many devices logged in at once (e.g. phone +
 // browser) — logging in on one more evicts only the single oldest
@@ -18,9 +19,6 @@ dotenv.config();
 
 const cookieName = process.env.AUTH_COOKIE_NAME || 'auth_token';
 const captchaCookieName = process.env.CAPTCHA_COOKIE_NAME || 'auth_captcha';
-const absoluteTimeoutMs = Number(process.env.SESSION_ABSOLUTE_TIMEOUT_MS || 30 * 60 * 1000);
-const cookieMaxAgeMs = Number(process.env.JWT_COOKIE_MAX_AGE_MS || absoluteTimeoutMs);
-const jwtExpiresIn = process.env.JWT_EXPIRES_IN || `${Math.max(1, Math.floor(absoluteTimeoutMs / 60000))}m`;
 const lockoutWindowMs = 15 * 60 * 1000;
 const captchaTtlMs = Number(process.env.CAPTCHA_TTL_MS || 5 * 60 * 1000);
 
@@ -433,16 +431,16 @@ export const login = async (req, res) => {
       // supportsLockout is already false for admin accounts (see above), so
       // this increment never touches an admin's failed_attempts/lock_until.
       if (supportsLockout) {
-        const currentFailed = Number(user.failed_attempts || 0);
-        const nextFailed = currentFailed + 1;
-        const lockUntilNext = nextFailed >= 5 ? new Date(Date.now() + lockoutWindowMs) : null;
+        // Added in the database, so that guesses arriving together are all counted.
+        const failed = quoteIdentifier(columns.failedAttemptsCol);
+        const lock = quoteIdentifier(columns.lockUntilCol);
         const updateSql = `
           UPDATE ${tableRef}
-          SET ${quoteIdentifier(columns.failedAttemptsCol)} = $1,
-              ${quoteIdentifier(columns.lockUntilCol)} = $2
-          WHERE ${quoteIdentifier(columns.usernameCol)} = $3
+          SET ${failed} = COALESCE(${failed}, 0) + 1,
+              ${lock} = CASE WHEN COALESCE(${failed}, 0) + 1 >= 5 THEN $1::timestamptz ELSE NULL END
+          WHERE ${quoteIdentifier(columns.usernameCol)} = $2
         `;
-        await pool.query(updateSql, [nextFailed, lockUntilNext, user.username]);
+        await pool.query(updateSql, [new Date(Date.now() + lockoutWindowMs), user.username]);
       }
       logEvent('login_failed', username, { ip: req.ip });
       return res.status(401).json({ success: false, message: 'Invalid login credentials.' });
@@ -481,21 +479,18 @@ export const login = async (req, res) => {
       city: user.city || null,
       must_change_password: mustChangePassword,
     };
-    if (!isFieldTaskAccount) {
-      await enforceSessionLimit(userIdForToken, MAX_SESSIONS_PER_USER);
-    }
-    const token = jwt.sign(payload, secret, { expiresIn: jwtExpiresIn });
     const issuedAt = new Date();
-    const expiresAt = new Date(issuedAt.getTime() + absoluteTimeoutMs);
-    await storeActiveToken({
+    const lifetimeMs = tokenLifetimeMs(issuedAt);
+    const token = jwt.sign({ ...payload, jti: crypto.randomUUID() }, secret, { expiresIn: Math.ceil(lifetimeMs / 1000) });
+    await openSession({
       token,
       userId: userIdForToken,
       issuedAt,
-      expiresAt,
+      expiresAt: new Date(issuedAt.getTime() + lifetimeMs),
       ip: getClientIp(req),
       userAgent: String(req.headers['user-agent'] || ''),
-    });
-    res.cookie(cookieName, token, buildCookieOptions(req, cookieMaxAgeMs));
+    }, isFieldTaskAccount ? null : MAX_SESSIONS_PER_USER);
+    res.cookie(cookieName, token, buildCookieOptions(req, lifetimeMs));
     logEvent('login', user.username, { ip: req.ip, mustChangePassword });
     return res.json({ success: true, role: payload.role, city: payload.city, mustChangePassword, user: payload });
   } catch (err) {
@@ -584,7 +579,8 @@ export const changePassword = async (req, res) => {
     const secret = process.env.JWT_SECRET;
     if (secret) {
       const issuedAt = (req.token && (await getSessionIssuedAt(req.token))) || new Date();
-      const expiresAt = new Date(issuedAt.getTime() + absoluteTimeoutMs);
+      const lifetimeMs = tokenLifetimeMs(issuedAt);
+      const expiresAt = new Date(Date.now() + lifetimeMs);
       const payload = {
         user_id: req.user.user_id,
         username: req.user.username,
@@ -592,8 +588,7 @@ export const changePassword = async (req, res) => {
         city: current.city || null,
         must_change_password: false,
       };
-      const remainingSeconds = Math.max(1, Math.floor((expiresAt.getTime() - Date.now()) / 1000));
-      const token = jwt.sign(payload, secret, { expiresIn: remainingSeconds });
+      const token = jwt.sign({ ...payload, jti: crypto.randomUUID() }, secret, { expiresIn: Math.ceil(lifetimeMs / 1000) });
       await clearActiveTokensForUser(payload.user_id);
       await storeActiveToken({
         token,
@@ -604,7 +599,7 @@ export const changePassword = async (req, res) => {
         ip: getClientIp(req),
         userAgent: String(req.headers['user-agent'] || ''),
       });
-      res.cookie(cookieName, token, buildCookieOptions(req, cookieMaxAgeMs));
+      res.cookie(cookieName, token, buildCookieOptions(req, lifetimeMs));
     }
 
     logEvent('password_changed', username, { ip: getClientIp(req) });
@@ -620,11 +615,11 @@ export const changePassword = async (req, res) => {
 export const logout = async (req, res) => {
   const username = req.user?.username || 'unknown';
   const exp = req.user?.exp;
-  res.clearCookie(cookieName, buildCookieOptions(req, cookieMaxAgeMs));
+  res.clearCookie(cookieName, buildCookieOptions(req));
   if (req.token) {
     blacklistToken(req.token, exp);
     try {
-      await updateActiveTokenStatus(req.token, 'logged_out');
+      await endSession(req.token, 'logged_out');
     } catch (err) {
       const message = err instanceof Error ? err.message : 'logout_failed';
       logEvent('logout_failed', username, { ip: req.ip, error: message });
@@ -635,9 +630,19 @@ export const logout = async (req, res) => {
   return res.json({ success: true });
 };
 
-export const profile = (req, res) => {
+// The browser calls this while the user is active, so it is also where the
+// session's token is renewed.
+export const profile = async (req, res) => {
   if (!req.user) {
     return res.json({ success: false });
   }
-  return res.json({ success: true, user: req.user });
+  if (req.tokenFromCookie) {
+    try {
+      const renewed = await rotateSession(req.token, req.user);
+      if (renewed) res.cookie(cookieName, renewed.token, buildCookieOptions(req, renewed.lifetimeMs));
+    } catch (err) {
+      console.error('session renewal failed:', err?.message || err);
+    }
+  }
+  return res.json({ success: true, user: { ...req.user, session_ends_at: req.sessionEndsAt } });
 };

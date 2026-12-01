@@ -3,6 +3,7 @@ import express from 'express';
 import rateLimit from 'express-rate-limit';
 import { getCaptcha, getCaptchaAudio, login, profile, logout, changePassword } from '../controllers/authController.js';
 import { verifyToken, tryVerifyToken, getClientIp } from '../middleware/authMiddleware.js';
+import { DatabaseRateStore } from '../utils/rateStore.js';
 
 const router = express.Router();
 
@@ -20,6 +21,7 @@ const loginLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   skipSuccessfulRequests: true,
+  store: new DatabaseRateStore('login'),
   keyGenerator: (req) => `${getClientIp(req)}:${String(req.body?.username || '').trim().toLowerCase() || 'anonymous'}`,
   message: { success: false, message: 'Too many login attempts. Please try again later.' },
 });

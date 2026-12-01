@@ -1,7 +1,7 @@
 -- Small made-up data for the integration tests. Loaded only into a database whose name ends in "_test".
 CREATE EXTENSION IF NOT EXISTS postgis;
 
-DROP TABLE IF EXISTS public.users, public.active_tokens, public.captcha_challenges;
+DROP TABLE IF EXISTS public.users, public.active_tokens, public.captcha_challenges, public.rate_limits;
 DROP SCHEMA IF EXISTS agra CASCADE;
 DROP SCHEMA IF EXISTS ghaziabad CASCADE;
 
