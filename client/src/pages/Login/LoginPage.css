@@ -27,492 +27,975 @@ body.login-page,
   overflow: hidden;
 }
 
+
+/* ============================= */
+/* Page layout                   */
+/* Header, then oval | name and Login | road photos, then leadership, footer. */
+/* Saffron only on the name panel, Login and the oval ring. */
+/* ============================= */
 .login-container {
+  --saffron: #ff8d00;
+  --saffron-hover: #ffa033;
+  --ink: #1c1206;
+  --soft: #5f5547;
+  --surface: #fff;
+  --warm: #f8f5f0;
+  --line: #e9e3da;
+  --edge: clamp(16px, 3vw, 40px);
+  --t-name: clamp(28px, min(5.6vh, 3.2vw), 56px);
+  --t-person: clamp(13px, 2vh, 18px);
+  --t-detail: clamp(10.5px, 1.6vh, 14px);
   display: flex;
   flex-direction: column;
   height: 100vh;
   overflow: hidden;
-  background: linear-gradient(white, #e9d7a4);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif;
 }
 
-/* Header Native */
+.login-container ::selection {
+  background: var(--saffron);
+  color: var(--ink);
+}
+
+.wrap {
+  width: 100%;
+  max-width: 1900px;
+  margin: 0 auto;
+  padding-inline: var(--edge);
+}
+
 .header-native {
-  background: linear-gradient(white, #f9f4ed);
-  padding: 5px 0;
-  text-align: center;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-  width: 100%;
-  height: auto;
+  height: clamp(50px, 8.4vh, 84px);
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid #ecd2a8;
+  background: #f8f8f8; /* same grey as the URIDA mark artwork */
 }
 
-.header-native picture img {
-  width: 100%;
-  max-width: 1907px;
-  height: auto;
-  max-height: 10vh;
-  object-fit: contain;
+.brand {
+  display: flex;
+  align-items: center;
+  gap: clamp(10px, 1.8vw, 28px);
+  height: 100%;
+  padding-block: 4px;
+}
+
+.brand img {
   display: block;
-  margin: 0 auto;
+  flex: none;
 }
 
-/* Page Title Context */
-.page-title-container {
-  width: 100%;
-  display: flex;
-  justify-content: center;
-  /* Since the left col (400) vs right col (300) is offset in the main content beneath it,
-     a raw centered text looks skewed relative to the road image itself.
-     We inject the exact 50px delta padding to true-center it visually. */
-  padding-left: 100px;
+.brand-mark {
+  height: 72%;
 }
 
-/* Page Title */
-.page-title {
-  text-align: center;
-  color: #ff6a00;
-  margin: 15px 0 15px;
-  font-family: 'Montserrat', 'Segoe UI', system-ui, sans-serif;
-  font-size: clamp(28px, 3vw, 36px);
-  /* Very large! */
-  font-weight: 800;
-  letter-spacing: 0.5px;
-  text-transform: uppercase;
-  padding: 0;
-}
-
-/* Main Layout */
-.main-content {
-  display: flex;
-  justify-content: space-between;
-  align-items: stretch;
-  max-width: 1950px;
-  width: 100%;
-  margin: 0 auto;
-  padding: 20px 30px;
-  gap: 20px;
-  flex: 1;
-  /* This was the actual remaining cause of the footer disappearing at
-     100% zoom (visible again only after zooming out to ~90%). Flex items
-     default to min-height:auto, which secretly means "never shrink below
-     my children's own natural minimum content size" — so even though
-     everything *inside* main-content (carousel, Yogi's oval, minister
-     cards) now correctly fills whatever space it's given, main-content
-     itself was still being held to at least its children's combined
-     intrinsic minimum, which on some real resolutions is taller than the
-     genuinely available "100vh minus header/title/footer" space —
-     pushing the footer below the visible area even though
-     .login-container's overflow:hidden meant there was no scrollbar to
-     reveal it. min-height:0 removes that hidden floor, so flex:1 actually
-     shrinks main-content to the real available space, guaranteeing the
-     footer always has room. */
-  min-height: 0;
-}
-
-/* Left Side - Yogi Ji */
-.left-side {
-  flex: 0 0 400px;
-  display: flex;
-  justify-content: center;
-  /* Was flex-start (top-aligned, own intrinsic height) — stretch lets
-     .img-wrap below fill left-side's real height exactly, which
-     .main-content's own align-items:stretch already computed as "however
-     tall the row actually is." That's what makes Yogi's oval track the
-     carousel's real height automatically instead of both being sized by
-     separate guesses that can drift apart. */
-  align-items: stretch;
-  position: relative;
-  width: 100%;
-}
-
-.left-side .img-wrap {
-  position: relative;
-  /* Self-contained default (width + aspect-ratio derives height on its
-     own) — works at any width without needing an ancestor's definite
-     height. .main-content only has a real stretched row height above
-     1200px (see the min-width:1201px override below); at and below
-     1200px it's height:auto (wraps/stacks), so the old height:100% here
-     had nothing real to resolve against and silently collapsed to 0,
-     taking Yogi's photo — and, when the same thing happened to
-     .road-carousel-box, the login button too — down with it. */
-  height: auto;
-  width: min(280px, 55vw);
-  max-width: 380px;
-  aspect-ratio: 380 / 646;
-  overflow: hidden;
-  border-radius: 50%;
-  border: 4px solid #fff;
-  background-color: #fff;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-  margin: 0 auto;
-}
-
-.left-side .img-wrap img {
-  width: 100%;
-  height: 98%;
-  /* Slightly shy of 100% to ensure top fingers don't graze the top white curve */
-  object-fit: fill;
-  /* Allows the image to squeeze its thinness matching the oval */
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  transition: transform 0.3s ease;
-}
-
-.left-side .img-wrap:hover img {
-  transform: translate(-50%, -50%) scale(1.05);
-}
-
-/* Explicitly target ONLY left side caption */
-.left-side .img-wrap .img-caption {
-  position: absolute;
-  bottom: 0;
-  width: 100%;
-  background: rgb(255 141 0);
-  color: #fff;
-  padding: 15px 5px 35px 5px;
-  /* Deep pad covers bottom curve completely */
-  text-align: center;
-  line-height: 1.2;
-}
-
-/* Center - Road Image + Button */
-.center-form {
-  flex: 1 1 600px;
+.brand-name {
   display: flex;
   flex-direction: column;
-  justify-content: flex-start;
-  /* Align directly to top */
-  align-items: center;
+  min-width: 0;
+  padding-left: clamp(10px, 1.8vw, 28px);
+  border-left: 1px solid #cfc8bd;
+  line-height: 1.22;
 }
 
-.road-image-wrapper {
+.brand-name span:first-child {
+  font-family: 'Nirmala UI', 'Noto Sans Devanagari', Mangal, sans-serif;
+  font-size: clamp(14px, min(2.5vh, 1.7vw), 25px);
+  font-weight: 700;
+}
+
+.brand-name span:last-child {
+  font-size: clamp(10px, min(1.55vh, 1.05vw), 15px);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.brand-name,
+.brand-mark,
+.brand-emblem {
   position: relative;
-  width: 100%;
-  border-radius: 12px;
-  overflow: hidden;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
-}
-
-/* Auto-advancing 3-image crossfade carousel (CM Grid banners) in the
-   road-image slot. JS-driven (LoginPage.jsx's carouselSlide state), not a
-   blind CSS keyframe loop, so the active dot stays in sync and hover-pause
-   is a plain event handler instead of an animation-play-state hack. */
-.road-carousel-box {
-  position: relative !important;
-  width: 100% !important;
-  /* Self-contained default height — does NOT depend on any ancestor
-     having a definite height to stretch into. .center-form/.main-content
-     only have a real, definite row height above 1200px (see the
-     min-width:1201px override below, which switches back to the
-     height-driven stretch-fill technique there); at and below 1200px
-     .main-content is height:auto (wraps/stacks), so the old
-     flex:1 1 auto + min-height:0 here had nothing real to fill and
-     silently collapsed this whole box — carousel image AND the login
-     button positioned inside it — to 0 height. That's what was making
-     the login button invisible/unclickable (covered by .main-content)
-     on mobile. */
-  height: clamp(260px, min(45vw, 55vh), 646px) !important;
-
-  border-radius: clamp(16px, 2.2vw, 24px) !important;
-  overflow: hidden !important;
-
-  border: none !important;
-  padding: 0 !important;
-  background: #0b1220 !important;
-
-  box-shadow: 0 20px 45px rgba(15, 23, 42, 0.22), 0 2px 8px rgba(15, 23, 42, 0.12) !important;
-}
-
-.road-carousel-fade {
-  position: relative;
-  width: 100%;
-  height: 100%;
-}
-
-.road-carousel-fade-slide {
-  position: absolute !important;
-  inset: 0;
-  width: 100% !important;
-  height: 100% !important;
-
-  display: block !important;
-  object-fit: cover !important;
-  object-position: center !important;
-
-  border: none !important;
-  outline: none !important;
-  border-radius: 0 !important;
-
-  opacity: 0;
-  transform: scale(1.02);
-  transition: opacity 1.1s ease, transform 6s ease-out;
-  will-change: opacity, transform;
-}
-
-.road-carousel-fade-slide.is-active {
-  opacity: 1;
-  /* Subtle Ken Burns drift while a slide is on screen — long enough that
-     it reads as "alive" rather than as a distracting zoom. */
-  transform: scale(1.08);
   z-index: 1;
 }
 
-/* Bottom gradient scrim — modern touch that keeps the dots/button legible
-   over any bright patch of photo, regardless of which slide is active. */
-.road-carousel-scrim {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 40%;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0));
-  pointer-events: none;
-  z-index: 2;
+/* Fills whatever space is left, tucking under the name and the emblem, so it
+   stays joined to both at any width. */
+.brand-wave {
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+  margin: -4px calc(-4vh - 18px) -4px calc(-2vw - 50px);
+  background: url("../../assets/Login/header-wave.svg") no-repeat center / 100% 100%;
 }
 
-/* Dots */
-.road-carousel-dots {
-  position: absolute;
-  left: 50%;
-  bottom: 20px;
-  transform: translateX(-50%);
+.brand-emblem {
+  height: 94%;
+}
 
+.login-main {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  z-index: 8;
+  flex: 1;
+  min-height: 0;
+  background: var(--warm);
 }
 
-.road-carousel-dots span {
-  width: 9px;
-  height: 9px;
+.hero {
+  display: grid;
+  grid-template-columns: clamp(250px, 22vw, 430px) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "chief call"
+    "chief photos"
+    "chief people";
+  column-gap: clamp(20px, 2.6vw, 48px);
+  row-gap: clamp(10px, 1.8vh, 22px);
+  min-height: 0;
+  padding-block: clamp(10px, 1.7vh, 22px);
+}
 
-  display: block;
+/* Chief Minister: a tall oval down the left. Back to front: white oval,
+   portrait, saffron name panel. */
+.cm-oval {
+  grid-area: chief;
+  position: relative;
+  min-height: 0;
+  margin: 7px;
+  overflow: hidden;
   border-radius: 50%;
-  cursor: pointer;
-
-  background: rgba(255, 255, 255, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
-  transition: width 0.3s ease, background 0.3s ease, border-color 0.3s ease;
+  outline: 3px solid var(--saffron);
+  outline-offset: 4px;
+  background: var(--surface);
 }
 
-.road-carousel-dots span.is-active {
-  width: 22px;
-  border-radius: 5px;
-  background: #ffffff;
-  border-color: #ffffff;
-}
-
-/* Login button must stay above carousel */
-.road-carousel-box .login-button {
-  z-index: 10 !important;
-}
-
-/* Height and border-radius are now handled by the clamp() values on the
-   base .road-carousel-box rule above, which already scale smoothly across
-   every width and zoom level — no discrete steps needed here anymore. */
-@media (max-width: 800px) {
-  .road-carousel-dots {
-    bottom: 12px;
-  }
-}
-
-
-.login-button {
+/* The portrait file has empty side margins; its figure is centred at 52.4%. */
+.cm-oval img {
   position: absolute;
-  bottom: 8%;
+  bottom: calc(26% - 4px);
   left: 50%;
-  transform: translateX(-50%);
-  background: var(--color-primary);
-  color: #fff;
-  border: none;
-  padding: clamp(10px, 1.5vw, 15px) clamp(20px, 3vw, 35px);
-  font-size: clamp(14px, 1.2vw, 18px);
-  font-weight: 700;
-  border-radius: 50px;
-  cursor: pointer;
-  transition: all 0.3s ease;
-  box-shadow: 0 4px 15px rgba(255, 123, 0, 0.3);
+  width: 136%;
+  max-width: none;
+  height: 68%;
+  object-fit: contain;
+  object-position: bottom;
+  transform: translateX(-52.4%);
+}
+
+.cm-plate {
+  position: absolute;
+  z-index: 1;
+  bottom: 0;
+  width: 100%;
+  height: 26%;
+  padding: clamp(8px, 2vh, 24px) 12% 0;
+  background: var(--saffron);
+  text-align: center;
+}
+
+.cm-plate strong {
+  display: block;
+  font-size: clamp(17px, min(3vh, 1.65vw), 32px);
+  font-weight: 800;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+.cm-plate p {
+  margin: 5px 0 0;
+  font-size: clamp(12px, min(2vh, 1.15vw), 19px);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+/* Portal name and the one action, on one line above the photos */
+.call {
+  grid-area: call;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  min-width: 0;
+}
+
+.page-title {
+  margin: 0;
+  color: #e86800;
+  font-size: clamp(28px, min(6.2vh, 4vw), 66px);
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: 0.01em;
   text-transform: uppercase;
   white-space: nowrap;
 }
 
-.login-button:hover {
-  background: var(--color-primary-700);
-  transform: translateX(-50%) translateY(-2px);
-  box-shadow: 0 6px 20px rgba(255, 123, 0, 0.4);
-}
-
-/* Right - Minister Cards Grid */
-.right-side {
-  flex: 0 0 300px;
-  display: flex;
-  flex-direction: column;
-  /* Was justify-content:space-between, which distributes the 2 card
-     groups with whatever leftover space remains between them — that
-     leftover varied depending on how tall the groups' own content
-     happened to be, which is why the gap between "top ministers" and
-     "bottom IAS" never quite matched the 14px gap .grid-images uses
-     between its own 2 cards, reading as uneven/asymmetrical. A single
-     real gap value, matching .grid-images's own, makes every gap in this
-     column — within a group or between the two groups — the same 14px. */
-  gap: 14px;
-  /* Self-contained default — see .road-carousel-box above for why
-     height:100% doesn't work at/below 1200px (.main-content isn't a
-     definite-height row there). Restored to the real height-driven
-     version, matching .road-carousel-box and .left-side .img-wrap, only
-     above 1200px (see the min-width:1201px override below). */
-  height: auto;
-}
-
-.grid-images {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  /* Lets this group actually shrink when .right-side's own height is
-     compressed (see max-height: min(646px, 55vh) above) — without this,
-     flex's default min-height:auto keeps the group pinned to its content's
-     natural size, overflowing past the now-shorter parent instead of
-     compressing along with it. */
-  flex: 1 1 0;
-  min-height: 0;
-}
-
-.small-circle {
-  width: 100%;
-  max-width: 300px;
-  /* Was aspect-ratio:300/151 + flex-shrink:1 — letting each card keep its
-     own preferred ratio while also trying to shrink meant the 4 cards'
-     resulting heights depended on how much each one was willing to give
-     up, not a clean even split, which is what made the spacing between
-     them look asymmetrical. flex:1 1 0 (with .grid-images doing the same)
-     divides .right-side's real available height into 4 equal shares
-     instead — height comes purely from that division now, not from a
-     ratio fighting the division. */
-  flex: 1 1 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  background: #fff;
-  border: 2px solid #ff8800;
-  border-radius: 15px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-  overflow: hidden;
-  /* This absolutely critical rule forces the orange box at the bottom to perfectly trace the rounded corners of the card! */
-}
-
-.small-circle img {
-  /* Was a flat 90x90px — fine while the card itself was a fixed size, but
-     now that .small-circle can shrink (see flex-shrink/min-height above),
-     a photo that refuses to shrink with it would still overflow the
-     card's own bounds on a short viewport. Scales down together instead,
-     capped at the original 90px. */
-  width: clamp(50px, 9vh, 90px);
-  height: clamp(50px, 9vh, 90px);
-  border-radius: 50%;
-  border: 3px solid #ff9100;
-  object-fit: cover;
-  margin-top: 6px;
-  /* Pushes image slightly down from top border */
-}
-
-.small-circle .img-caption {
-  width: 92%;
-  background: rgb(255 141 0);
+/* White capitals on a deeper saffron: large bold text with enough contrast. */
+.login-button {
+  min-height: clamp(48px, 7vh, 62px);
+  padding: 0 clamp(30px, 3.2vw, 56px);
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ec6c00, #d25400);
+  box-shadow: 0 10px 22px -10px rgba(160, 70, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.28);
   color: #fff;
-  /* clamp() vertical padding, not a flat 6px — with 4 cards now evenly
-     dividing whatever height is actually available (see .small-circle),
-     a fixed padding could eat a disproportionate share of a genuinely
-     compact card; this shrinks it gracefully instead of the name/title
-     text getting squeezed into less room than they need. */
-  padding: clamp(2px, 0.8vh, 6px) 4px;
-  margin: auto auto 6px auto;
-  /* Centers horizontally and snaps near bottom */
-  border-radius: 10px;
-  /* Makes it a pill-shaped box "hanging" inside the card */
-  flex: 1 1 auto;
+  font-family: inherit;
+  font-size: clamp(19px, 2.5vh, 22px);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: filter 0.2s ease, transform 0.2s ease;
+}
+
+.login-button:hover {
+  filter: brightness(1.07);
+  transform: translateY(-1px);
+}
+
+.login-button:focus-visible,
+.showcase:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 3px;
+}
+
+/* Showcase: the client's work photos scrolling past, each one whole.
+   Hovering or focusing it pauses the movement. */
+.gallery {
+  grid-area: photos;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.showcase {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--surface);
+}
+
+.showcase-track {
+  display: flex;
+  width: max-content;
+  height: 100%;
+  animation: showcase 60s linear infinite;
+}
+
+.showcase:focus-visible .showcase-track {
+  animation-play-state: paused;
+}
+
+.showcase img {
+  display: block;
+  width: auto;
+  height: 100%;
+  margin-right: 8px;
+}
+
+@keyframes showcase {
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+/* Officials: four equal cards. White head with the portrait, saffron name band,
+   then the designation. Names and designations start level. */
+.leaders {
+  grid-area: people;
+  min-width: 0;
+}
+
+.leaders ul {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: clamp(10px, 1.2vw, 22px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.leader {
   display: flex;
   flex-direction: column;
-  justify-content: center;
   align-items: center;
-  text-align: center;
+  min-width: 0;
   overflow: hidden;
-  /* Prevents overflow clipping bugs on tablet view */
+  border: 2px solid var(--saffron);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: 0 14px 28px -20px rgba(120, 70, 0, 0.55);
+  text-align: center;
 }
 
-/* Beautiful Typographic Hierarchy for Cards */
+.leader img {
+  width: clamp(60px, 13vh, 128px);
+  height: clamp(60px, 13vh, 128px);
+  margin: clamp(6px, 1.2vh, 12px) 0;
+  border: 3px solid var(--saffron);
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.leader > div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-self: stretch;
+  min-width: 0;
+}
+
 .minister-name {
-  font-size: clamp(0.65rem, 1.7vh, 0.80rem);
-  font-weight: 600;
-  margin: 0 0 2px 0;
-  display: block;
-}
-
-.minister-name-large {
-  font-size: 1.05rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.7em;
+  padding: 2px 8px;
+  background: var(--saffron);
+  color: var(--ink);
+  font-size: clamp(13px, min(2.15vh, 1.2vw), 20px);
   font-weight: 700;
-  margin: 0 0 3px 0;
-  display: block;
+  line-height: 1.2;
+  text-wrap: balance;
 }
 
 .minister-title {
-  font-size: clamp(0.5rem, 1.3vh, 0.60rem);
-  font-weight: 400;
   margin: 0;
-  line-height: 1.25;
+  padding: clamp(5px, 1vh, 10px) 8px clamp(6px, 1.2vh, 12px);
+  color: #33271a;
+  font-size: clamp(11px, min(1.65vh, 0.95vw), 15px);
+  line-height: 1.35;
+  text-wrap: balance;
 }
 
-.minister-title-large {
-  font-size: 0.8rem;
-  font-weight: 400;
-  margin: 0;
-  line-height: 1.3;
+.minister-title::first-line {
+  color: var(--ink);
+  font-weight: 700;
 }
 
-/* Footer Native — the RSAC banner. Mirrors .header-native / .header-native
-   picture img above exactly (full-width, height capped via max-height +
-   object-fit:contain, zero padding) instead of the image being boxed in
-   at max-width:900px — that mismatch is why the header read as properly
-   sized while the footer looked cramped/undersized next to it. */
+/* Break officials' titles only between whole phrases. */
+.role-part {
+  display: inline-block;
+}
+
+/* A faint latitude/longitude mesh sits at both sides and fades out before the
+   text in the middle. */
 .footer-native {
+  --band: 0px;
+  --art: clamp(38px, 5.6vh, 56px);
   position: relative;
-  background-color: #f8f9fa;
-  text-align: center;
-  padding: 0;
-  box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.1);
-  margin-top: auto;
-  width: 100%;
-  height: auto;
-  box-sizing: border-box;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: calc(var(--art) + 6px);
+  padding: 2px var(--edge);
+  border-top: 1px solid #dbe6f3;
+  background:
+    url("../../assets/Login/footer-wave.svg") no-repeat center / 100% 100%,
+    var(--surface);
+  color: #0b3d7a;
 }
 
-/* Small, readable build/version marker, bottom-right corner of the footer. */
+.footer-native p {
+  margin: 0;
+  padding-left: 14px;
+  border-left: 1px solid #c8d2e0;
+  line-height: 1.35;
+}
+
+.footer-native strong {
+  display: block;
+  font-size: clamp(12px, min(1.8vh, 1.35vw), 17px);
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.footer-native em {
+  display: block;
+  font-size: clamp(10px, min(1.4vh, 1.05vw), 13px);
+}
+
 .footer-version {
   position: absolute;
   right: 8px;
-  bottom: 4px;
+  bottom: 3px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--soft);
   font-size: 10px;
-  color: #64748b;
-  font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
-  letter-spacing: 0.2px;
   user-select: text;
 }
 
-.footer-content {
-  width: 100%;
+@media (prefers-reduced-motion: reduce) {
+  .showcase {
+    overflow-x: auto;
+  }
+
+  .showcase-track {
+    animation: none;
+  }
 }
 
-.footer-content img {
-  width: 100%;
-  max-width: 1907px;
-  height: auto;
-  max-height: 10vh;
-  object-fit: contain;
+
+/* Short desktop screens */
+@media (min-width: 1101px) and (max-height: 700px) {
+  .leader img {
+    width: 48px;
+    height: 48px;
+    margin: 4px 0;
+    border-width: 2px;
+  }
+
+  .minister-name {
+    min-height: 2.6em;
+    padding-inline: 4px;
+    font-size: 11px;
+    text-wrap: balance;
+  }
+
+  .minister-title {
+    padding: 3px 5px 4px;
+    font-size: 10px;
+    line-height: 1.22;
+  }
+
+  .cm-plate {
+    padding-top: 6px;
+  }
+
+  .cm-plate strong {
+    font-size: 14px;
+  }
+
+  .cm-plate p {
+    margin-top: 2px;
+    font-size: 10.5px;
+  }
+}
+
+/* ============================= */
+/* Footer motion                 */
+/* ============================= */
+
+.footer-native {
+  gap: clamp(10px, 2vw, 30px);
+}
+
+.footer-native p {
+  border-right: 1px solid #c8d2e0;
+  padding-right: clamp(10px, 2vw, 30px);
+  padding-left: clamp(10px, 2vw, 30px);
+}
+
+/* Both side pieces take the same box, which keeps the footer symmetrical. */
+.rsac-orbit,
+.gis-layers {
+  position: relative;
+  flex: none;
+  width: calc(var(--art) * 1.5);
+  height: var(--art);
+}
+
+/* Satellite: the emblem and the orbit share one 3D space, so the satellite
+   really passes behind the emblem and then in front of it. */
+.rsac-orbit {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  perspective: 600px;
+  transform-style: preserve-3d;
+}
+
+.rsac-orbit img {
   display: block;
-  margin: 0 auto;
+  height: 100%;
+}
+
+.orbit-plane {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: calc(var(--art) * 1.4);
+  height: calc(var(--art) * 1.4);
+  margin: calc(var(--art) * -0.7) 0 0 calc(var(--art) * -0.7);
+  border: 1px dashed rgba(47, 120, 196, 0.65);
+  border-radius: 50%;
+  transform: rotateZ(-16deg) rotateX(74deg);
+  transform-style: preserve-3d;
+}
+
+.orbit-spin {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  animation: orbit-spin 9s linear infinite;
+}
+
+/* A body with two solar panels, turned back to face the viewer. */
+.satellite {
+  position: absolute;
+  top: -4px;
+  left: calc(50% - 4px);
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: #0b3d7a;
+  box-shadow: 11px 0 0 -2px #2f78c4, -11px 0 0 -2px #2f78c4, 15px 0 0 -2px #2f78c4, -15px 0 0 -2px #2f78c4;
+  animation: satellite-face 9s linear infinite;
+}
+
+@keyframes orbit-spin {
+  to {
+    transform: rotateZ(360deg);
+  }
+}
+
+@keyframes satellite-face {
+  from {
+    transform: rotateZ(0deg) rotateX(-74deg);
+  }
+
+  to {
+    transform: rotateZ(-360deg) rotateX(-74deg);
+  }
+}
+
+/* GIS layers: three tilted sheets that separate and settle. */
+.gis-layers {
+  perspective: 600px;
+}
+
+.gis-stack {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: calc(var(--art) * 0.7);
+  height: calc(var(--art) * 0.7);
+  margin: calc(var(--art) * -0.35) 0 0 calc(var(--art) * -0.35);
+  transform: rotateX(62deg) rotateZ(45deg);
+  transform-style: preserve-3d;
+}
+
+.gis-layer {
+  position: absolute;
+  inset: 0;
+  border: 1px solid #2f78c4;
+  border-radius: 5px;
+  animation: layer-lift 5s ease-in-out infinite;
+}
+
+/* Satellite imagery */
+.gis-imagery {
+  --z: -1;
+  background: conic-gradient(#0b3d7a 25%, #2f78c4 0 50%, #9cc6ee 0 75%, #4d90d4 0) 0 0 / 40% 40%;
+}
+
+/* Road network */
+.gis-roads {
+  --z: 0;
+  background:
+    linear-gradient(90deg, transparent 30%, #ff8d00 0 37%, transparent 0 68%, #ff8d00 0 73%, transparent 0),
+    linear-gradient(transparent 44%, #ff8d00 0 52%, transparent 0),
+    rgba(255, 255, 255, 0.72);
+}
+
+/* Mapped places */
+.gis-places {
+  --z: 1;
+  background:
+    radial-gradient(circle at 28% 30%, #ff8d00 0 9%, transparent 10%),
+    radial-gradient(circle at 70% 48%, #0b3d7a 0 8%, transparent 9%),
+    radial-gradient(circle at 42% 76%, #ff8d00 0 7%, transparent 8%),
+    rgba(156, 198, 238, 0.28);
+}
+
+@keyframes layer-lift {
+  0%,
+  100% {
+    transform: translateZ(calc(var(--z) * var(--art) * 0.14));
+  }
+
+  50% {
+    transform: translateZ(calc(var(--z) * var(--art) * 0.34));
+  }
+}
+
+.footer-native:hover .orbit-spin,
+.footer-native:hover .satellite,
+.footer-native:hover .gis-layer {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orbit-spin,
+  .satellite,
+  .gis-layer {
+    animation: none;
+  }
+
+  .orbit-spin {
+    transform: rotateZ(55deg);
+  }
+
+  .satellite {
+    transform: rotateZ(-55deg) rotateX(-74deg);
+  }
+
+  .gis-layer {
+    transform: translateZ(calc(var(--z) * var(--art) * 0.24));
+  }
+}
+
+@media (max-width: 900px) {
+  .footer-native {
+    height: auto;
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 6px;
+  }
+
+  /* Name on its own line, the two pieces side by side above it. */
+  .footer-native p {
+    order: 3;
+    flex: 0 0 100%;
+    padding: 0;
+    border: 0;
+    text-align: center;
+  }
+}
+
+@media (max-width: 900px) {
+  .footer-version {
+    position: static;
+    order: 4;
+    width: 100%;
+    text-align: right;
+  }
+}
+
+/* Narrow desktops: the longest name needs three lines; keep every band equal. */
+@media (min-width: 1101px) and (max-width: 1320px) {
+  .leaders .minister-name {
+    min-height: 3.8em;
+  }
+}
+
+/* ============================= */
+/* Elevation: one system         */
+/* ============================= */
+/* Light comes from above. Each level is a tight contact shadow plus a wide soft
+   one, tinted warm so it belongs to the saffron palette. */
+.login-container {
+  --e1: 0 1px 2px rgba(96, 58, 12, 0.07), 0 4px 12px -4px rgba(96, 58, 12, 0.12);
+  --e2: 0 2px 4px rgba(96, 58, 12, 0.07), 0 14px 30px -12px rgba(96, 58, 12, 0.24);
+  --e3: 0 3px 8px rgba(96, 58, 12, 0.09), 0 26px 48px -18px rgba(96, 58, 12, 0.34);
+}
+
+.login-main {
+  background:
+    radial-gradient(120% 90% at 62% 0%, #fffdf9 0%, #f9f4ec 55%, #f3ebdf 100%);
+}
+
+/* Header and footer float above the page instead of being ruled off. */
+.header-native {
+  position: relative;
+  z-index: 2;
+  border-bottom: 0;
+  box-shadow: 0 1px 0 rgba(96, 58, 12, 0.08), 0 8px 22px -14px rgba(96, 58, 12, 0.3);
+}
+
+.footer-native {
+  z-index: 2;
+  border-top: 0;
+  box-shadow: 0 -1px 0 rgba(11, 61, 122, 0.08), 0 -8px 22px -14px rgba(11, 61, 122, 0.28);
+}
+
+.cm-oval {
+  outline-width: 2px;
+  outline-offset: 5px;
+  box-shadow: var(--e3);
+}
+
+.cm-plate {
+  background: linear-gradient(180deg, #ff9711, #fb8600);
+}
+
+.showcase {
+  box-shadow: var(--e2);
+}
+
+.leader {
+  border: 1px solid rgba(255, 141, 0, 0.35);
+  border-radius: 16px;
+  box-shadow: var(--e2);
+}
+
+.leader img {
+  border: 3px solid var(--surface);
+  box-shadow: 0 0 0 2px var(--saffron), var(--e1);
+}
+
+.minister-name {
+  background: linear-gradient(180deg, #ff9a17, #fd8900);
+}
+
+.login-button {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    0 2px 4px rgba(150, 62, 0, 0.22),
+    0 14px 26px -10px rgba(190, 80, 0, 0.6);
+}
+
+.login-button:hover {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    0 3px 6px rgba(150, 62, 0, 0.22),
+    0 18px 32px -10px rgba(190, 80, 0, 0.68);
+}
+
+/* Slightly smaller portraits on desktop give the photo strip more height. */
+@media (min-width: 1101px) and (min-height: 701px) {
+  .leaders .leader img {
+    width: clamp(60px, 10.8vh, 112px);
+    height: clamp(60px, 10.8vh, 112px);
+    margin: clamp(7px, 1.1vh, 12px) 0 clamp(6px, 0.9vh, 10px);
+  }
+
+  .leaders .minister-title {
+    padding-block: clamp(4px, 0.7vh, 8px) clamp(5px, 0.9vh, 10px);
+    line-height: 1.3;
+  }
+}
+
+/* ============================= */
+/* Review fixes                  */
+/* ============================= */
+/* Portrait stays inside the oval's curve; a solid white ring replaces the
+   grey gap that looked like a smudge. */
+.cm-oval {
+  box-shadow: 0 0 0 5px var(--surface), var(--e3);
+}
+
+.cm-oval img,
+.cm-oval:hover img {
+  width: 122%;
+}
+
+/* The wave starts after the name instead of running through its last letters. */
+.header-native .brand-wave {
+  margin-left: -6px;
+}
+
+/* Footer: breathing room around the emblem and its orbit. */
+.footer-native {
+  --art: clamp(44px, 6.4vh, 62px);
+  height: calc(var(--art) + 10px);
+}
+
+.footer-native .rsac-orbit img {
+  height: 80%;
+}
+
+.footer-native .orbit-plane {
+  width: calc(var(--art) * 1.24);
+  height: calc(var(--art) * 1.24);
+  margin: calc(var(--art) * -0.62) 0 0 calc(var(--art) * -0.62);
+}
+
+/* Short screens: portraits no longer touch the top of their cards. */
+@media (min-width: 1101px) and (max-height: 700px) {
+  .leaders .leader img {
+    margin: 7px 0 5px;
+  }
+}
+
+/* Chief Minister fills the space: wider column, shorter name panel, and the
+   portrait sized to the oval. The file's side margins are why width exceeds 100%. */
+@media (min-width: 1101px) {
+  .login-main .hero {
+    grid-template-columns: clamp(270px, 25.5vw, 480px) minmax(0, 1fr);
+  }
+
+  .cm-oval img,
+  .cm-oval:hover img {
+    bottom: calc(23% - 5px);
+    width: 132%;
+    height: 75%;
+    transform: translateX(-51%);
+  }
+
+  .cm-oval .cm-plate {
+    height: 23%;
+    padding: clamp(6px, 1.6vh, 18px) 8% 0;
+  }
+
+  .cm-oval .cm-plate strong {
+    font-size: clamp(15px, min(2.7vh, 1.55vw), 31px);
+    white-space: nowrap;
+  }
+}
+
+@media (min-width: 1101px) and (max-height: 700px) {
+  .cm-oval .cm-plate strong {
+    font-size: 15px;
+  }
+}
+
+/* Chief Minister: street-grid backdrop, a larger photo, full-height name panel.
+   The photo's lower edge tucks behind the panel, which lets it be larger. */
+
+@media (min-width: 1101px) {
+  .cm-oval img,
+  .cm-oval:hover img {
+    bottom: calc(26% - 6%);
+    width: 150%;
+    height: 78%;
+    transform: translateX(-50.5%);
+  }
+
+  .cm-oval .cm-plate {
+    height: 26%;
+    padding: clamp(8px, 2vh, 24px) 11% 0;
+  }
+
+  .cm-oval .cm-plate strong {
+    font-size: clamp(15px, min(2.6vh, 1.5vw), 30px);
+  }
+}
+
+@media (min-width: 1101px) and (max-height: 700px) {
+  .cm-oval .cm-plate {
+    padding-top: 6px;
+  }
+
+  .cm-oval .cm-plate strong {
+    font-size: 14px;
+  }
+}
+
+/* Oval back to its earlier width; only the photo inside is larger. */
+@media (min-width: 1101px) {
+  .login-main .hero {
+    grid-template-columns: clamp(250px, 22vw, 430px) minmax(0, 1fr);
+  }
+
+  .cm-oval img,
+  .cm-oval:hover img {
+    width: 143%;
+    transform: translateX(-50.8%);
+  }
+
+  .cm-oval .cm-plate strong {
+    font-size: clamp(15px, min(2.5vh, 1.4vw), 28px);
+  }
+}
+
+@media (min-width: 1101px) and (max-height: 700px) {
+  .cm-oval .cm-plate strong {
+    font-size: 14px;
+  }
+}
+
+
+/* Chief Minister oval: plain white, photo sized between the earlier too-small
+   and too-large versions. */
+@media (min-width: 1101px) {
+  .login-main .cm-oval img,
+  .login-main .cm-oval:hover img {
+    bottom: calc(26% - 5px);
+    width: 132%;
+    height: 71%;
+    transform: translateX(-51.4%);
+  }
+}
+
+/* URIDA logo: its empty margins are trimmed, so this height is all logo. */
+@media (min-width: 801px) {
+  .header-native .brand-mark {
+    height: 74%;
+  }
+}
+
+@media (max-width: 800px) {
+  .header-native .brand-mark {
+    height: 38px;
+  }
+}
+
+/* Hindi header: bundled Noto Sans Devanagari (SIL Open Font License), so
+   conjuncts and half letters look the same on every device. */
+@font-face {
+  font-family: "URIDA Devanagari";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("../../assets/Login/fonts/noto-sans-devanagari-devanagari-600-normal.woff2") format("woff2");
+}
+
+.header-native .brand-name span[lang="hi"] {
+  font-family: "URIDA Devanagari", "Noto Sans Devanagari", "Nirmala UI", Mangal, sans-serif;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+/* Logo matched to the height of the two-line name beside it. */
+@media (min-width: 801px) {
+  .header-native .brand-mark {
+    height: clamp(28px, 4.7vh, 48px);
+  }
+}
+
+/* Eleven photos: a longer loop keeps the same scrolling speed. */
+.login-main .showcase-track {
+  animation-duration: 82s;
+}
+
+/* Even frames: every photo has the same shape; the mural, the one landscape
+   picture, gets a double-width feature frame. Nine photos in the loop. */
+.login-main .showcase img {
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+  object-position: center 55%;
+  border-radius: 10px;
+}
+
+
+.login-main .showcase {
+  background: transparent;
+  border-radius: 10px;
+  box-shadow: none;
+}
+
+.login-main .showcase-track {
+  animation-duration: 56s;
+}
+
+
+
+/* Photo frames: tall by default, wide for landscape pictures. */
+.login-main .showcase img.is-wide {
+  aspect-ratio: 4 / 3;
+  object-position: center;
+}
+
+/* CM Grids sign: framed from its left so the lettering stays whole. */
+.login-main .showcase img.is-sign {
+  object-position: 8% 55%;
+}
+
+/* Twelve photos: a longer loop keeps the same scrolling speed. */
+.login-main .showcase-track {
+  animation-duration: 112s;
+}
+
+
+/* The mural is shown whole. */
+.login-main .showcase img.is-mural {
+  aspect-ratio: auto;
+  object-fit: contain;
 }
 
 /* ============================= */
@@ -767,100 +1250,12 @@ body.login-page,
 
 
 /* ============================= */
-/* Responsive Layout Adjustments */
+/* Smaller screens               */
 /* ============================= */
 
-/* 0. Desktop (above 1200px) — .main-content is a real, definite-height row
-   here (no wrap, align-items:stretch), so the road carousel / Yogi's oval
-   / minister-cards column can safely stretch-fill it exactly instead of
-   using the self-contained clamp()/aspect-ratio defaults those elements
-   fall back to everywhere else. Keeps all three columns' heights in sync
-   with each other and the real viewport, same as before — just now scoped
-   to only the widths where that assumption actually holds. */
-@media (min-width: 1201px) {
-  .road-carousel-box {
-    height: auto !important;
-    flex: 1 1 auto !important;
-    min-height: 0 !important;
-  }
-
-  .left-side .img-wrap {
-    height: 100%;
-    width: auto;
-  }
-
-  .right-side {
-    height: 100%;
-  }
-}
-
-/* 1. Remove the asymmetric visual offset for screens where layout wraps */
-@media (max-width: 1400px) {
-  .page-title-container {
-    padding-left: 0;
-  }
-}
-
-/* 2. Laptops & Tablets (1200px and below) - Stack the layout elegantly */
-@media (max-width: 1200px) {
-  .main-content {
-    flex-wrap: wrap;
-    justify-content: center;
-    height: auto;
-    gap: 30px;
-  }
-
-  /* Emphasize the road image across the full top */
-  .center-form {
-    order: 1;
-    flex: 0 0 100%;
-    max-width: 800px;
-  }
-
-  /* Place Yogi beautifully on the left under the image */
-  .left-side {
-    order: 2;
-    flex: 0 0 calc(50% - 15px);
-    justify-content: flex-end;
-    align-items: center;
-    /* keep circular shape centered */
-  }
-
-  /* Place Cards beautifully on the right under the image */
-  .right-side {
-    order: 3;
-    flex: 0 0 calc(50% - 15px);
-  }
-
-  /* Release the math height lock on the cards so they can wrap/flow */
-  .grid-images {
-    height: auto;
-    gap: 15px;
-  }
-
-  /* .right-side is height:auto in this range too (see its base rule) —
-     flex:1 1 0 dividing an auto-height parent would let these cards
-     collapse toward min-content instead of a usable size. A fixed height
-     sidesteps that same way the 800px block below already does. */
-  .small-circle {
-    flex: 1 1 300px;
-    max-width: 320px;
-    height: 140px;
-  }
-
-  .login-button {
-    bottom: 4%;
-  }
-}
-
-/* 3. Mobile (800px and below) - Strict User Hierarchy */
-@media (max-width: 800px) {
-  /* The stacked layout below (Yogi image + carousel + minister cards, each
-     full-width, one after another) is regularly taller than a phone's
-     viewport — unlike desktop's single-screen design. Re-enable scrolling
-     here instead of the desktop-wide overflow:hidden silently clipping
-     content, and let the container grow past 100vh instead of forcing it
-     to fit. */
+/* Tablets, phones and very short windows: stack and scroll.
+   Name and Login come first, then photos, Chief Minister and officials. */
+@media (max-width: 1100px), (max-height: 560px) {
   html.login-page,
   body.login-page,
   #root.login-page {
@@ -870,96 +1265,134 @@ body.login-page,
   }
 
   .login-container {
+    --t-name: clamp(28px, 7vw, 52px);
+    --t-person: 16px;
+    --t-detail: 13px;
     height: auto;
     min-height: 100vh;
     overflow: visible;
   }
 
-  .page-title {
-    font-size: clamp(20px, 4vw, 24px);
-    margin: 10px 0;
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    grid-template-areas:
+      "call"
+      "photos"
+      "chief"
+      "people";
+    gap: 24px;
+    max-width: 760px;
+    padding-block: 24px;
   }
 
-  .main-content {
+  .call {
     flex-direction: column;
-    align-items: center;
-    padding: 15px;
+    gap: 16px;
   }
 
-  /* Clear the 50% split for mobile */
-  .left-side,
-  .right-side {
-    flex: 0 0 100%;
-    justify-content: center;
-    order: unset;
+  .page-title {
+    font-size: clamp(25px, 6.8vw, 52px);
   }
 
-  .right-side {
-    /* Required to allow children to assume their own absolute flex orders */
-    display: contents;
+  .showcase {
+    height: clamp(260px, 52vw, 420px);
   }
 
-  /* 1. Yogi Adityanath (Absolute Highest Priority) */
-  .left-side {
-    order: 1;
-    margin-bottom: 20px;
+  .cm-oval {
+    justify-self: center;
+    width: min(100% - 14px, 340px);
+    height: 520px;
   }
 
-  /* 2. Top Ministers */
-  .top-ministers {
-    order: 2;
-    width: 100%;
-    align-items: center;
-    margin-bottom: 10px;
+  .cm-plate strong {
+    font-size: 19px;
   }
 
-  /* 3. Road Image */
-  /* `flex: 0 0 100%` (set above, at 1200px) means "100% of the main axis"
-     — which is HEIGHT once .main-content switches to flex-direction:
-     column here, not width. Without an explicit width, the cross-axis
-     (width) has nothing to resolve against and collapses to 0, taking the
-     carousel (and the login button positioned inside it) down with it. An
-     <img> used to mask this by having its own intrinsic width from the
-     image file; the carousel's position:absolute slides have no intrinsic
-     size at all, so they were the first thing to actually expose the bug. */
-  .center-form {
-    order: 3;
-    margin-bottom: 5px;
-    width: 100%;
+  .cm-plate p {
+    font-size: 13px;
   }
 
-  /* 4. IAS Officers */
-  .bottom-ias {
-    order: 4;
-    width: 100%;
-    align-items: center;
+  .leaders ul {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: none;
+    max-width: 760px;
+    row-gap: 28px;
+    padding-block: 24px 0;
   }
 
-  /* Scale down Yogi gracefully */
-  .left-side .img-wrap {
-    width: 280px;
-    /* Base width */
-    max-width: 100%;
+  .leader {
+    grid-row: auto;
+    grid-template-rows: auto auto;
+    align-content: start;
   }
 
-  /* Wrap cards nicely */
-  .grid-images {
-    flex-direction: row;
+  .leader img {
+    width: 104px;
+    height: 104px;
+  }
+
+  .minister-name {
+    font-size: 15px;
+  }
+
+  .minister-title {
+    font-size: 13.5px;
+  }
+}
+
+@media (max-width: 640px) {
+  .leaders ul {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .header-native {
+    height: auto;
+    background: #f8f8f8;
+  }
+
+  .brand {
     flex-wrap: wrap;
-    justify-content: center;
+    justify-content: space-between;
+    row-gap: 6px;
+    padding: 8px 14px;
   }
 
-  .small-circle {
-    flex: 1 1 300px;
-    max-width: 320px;
-    aspect-ratio: auto;
-    height: 140px;
-    /* Re-affirm fixed height on mobile so they don't squash infinitely */
+  .brand-wave {
+    display: none;
   }
 
-  .login-button {
-    font-size: 14px;
-    padding: 10px 25px;
+  .brand-mark {
+    height: 40px;
+  }
+
+  .brand-emblem {
+    height: 54px;
+    margin: 0;
+  }
+
+  .brand-name {
+    order: 3;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    text-align: center;
+  }
+
+  .footer-native {
+    flex-wrap: wrap;
+    height: auto;
+    gap: 10px;
+    padding: 12px 10px 4px;
+    /* No mesh on narrow screens: it would sit behind the text. */
+    background: var(--surface);
+  }
+
+
+  .footer-version {
+    position: static;
+    width: 100%;
+    text-align: right;
   }
 }
 

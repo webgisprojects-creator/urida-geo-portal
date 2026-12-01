@@ -3,19 +3,40 @@ import React, { useState, useEffect, useRef } from "react";
 import "./LoginPage.css";
 
 const cmYogi = require("../../assets/Login/CM-Yogi-PNG.png");
-const cmGrid2 = require("../../assets/Login/CMGRID2.jpg");
-const cmGrid3 = require("../../assets/Login/CMGRID3.jpg");
-const cmGrid4 = require("../../assets/Login/CMGRID4.jpg");
-const minister1 = require("../../assets/Login/urida minister.png");
-const minister2 = require("../../assets/Login/state_urban.png");
-const secretary = require("../../assets/Login/P_Guruprasad_1.jpg");
-const secretarySmall = require("../../assets/Login/P_Guruprasad2.png");
-const ceo = require("../../assets/Login/ceo1.png");
-const ceoSmall = require("../../assets/Login/ceo.png");
+// The client's CM Grids photos, one per file, in showcase order.
+// Landscape pictures get a wide frame.
+const WIDE_PHOTOS = [5, 12, 13, 14];
+const SIGN_PHOTO = 4;
+const MURAL_PHOTO = 5;
+
+// Speed of the photo strip while it is hovered or after a tap.
+const FAST = 3;
+// Changing the playback rate keeps the strip where it is; changing the CSS
+// duration would make it jump.
+function setShowcaseSpeed(showcase, rate) {
+  showcase.dataset.fast = rate > 1 ? "1" : "";
+  const track = showcase.querySelector(".showcase-track");
+  track.getAnimations?.().forEach((animation) => animation.updatePlaybackRate(rate));
+}
+const workPhotos = [4, 12, 2, 5, 1, 14, 9, 13, 15, 7, 16, 6].map((n) =>
+  ({
+    src: require(`../../assets/Login/work/cm-grids-${n}.jpg`),
+    frame: [
+      WIDE_PHOTOS.includes(n) && "is-wide",
+      n === SIGN_PHOTO && "is-sign",
+      n === MURAL_PHOTO && "is-mural",
+    ].filter(Boolean).join(" "),
+  })
+);
+const minister1 = require("../../assets/Login/portraits/arvind-sharma.jpg");
+const minister2 = require("../../assets/Login/portraits/rakesh-rathor.jpg");
+const secretary = require("../../assets/Login/portraits/p-guruprasad.jpg");
+const ceo = require("../../assets/Login/portraits/mahendra-singh.jpg");
 
 // Original Monolithic Banners
-const uridaLogo = require("../../assets/Login/URIDA.PNG");
-const rsacBanner = require("../../assets/Login/rsac_banner.png");
+const uridaMark = require("../../assets/Login/urida_mark.png");
+const upEmblem = require("../../assets/Login/up_emblem.png");
+const rsacMark = require("../../assets/Login/rsac_mark.png");
 
 // Small, readable build marker in the footer corner.
 const APP_VERSION = "26.7.10";
@@ -34,17 +55,6 @@ export default function LoginPage() {
   const [messageType, setMessageType] = useState("error");
   const [loading, setLoading] = useState(false);
 
-  // CM Grid banner carousel — JS-driven crossfade (not a blind CSS keyframe
-  // loop) so the active dot can stay in sync and hovering can pause it.
-  const [carouselSlide, setCarouselSlide] = useState(0);
-  const [carouselPaused, setCarouselPaused] = useState(false);
-  useEffect(() => {
-    if (carouselPaused) return undefined;
-    const id = setInterval(() => {
-      setCarouselSlide((s) => (s + 1) % 3);
-    }, 4500);
-    return () => clearInterval(id);
-  }, [carouselPaused]);
 
   const closeLoginModal = () => {
     setShowLogin(false);
@@ -218,70 +228,34 @@ export default function LoginPage() {
 
   return (
     <div className="login-container">
-      {/* HEADER MONOLITHIC */}
       <header className="header-native">
-        <picture>
-          <img src={uridaLogo} alt="URIDA Logo" />
-        </picture>
+        <div className="wrap brand">
+          <img className="brand-mark" src={uridaMark} alt="URIDA" />
+          <div className="brand-name">
+            <span lang="hi">अर्बन रोड इन्फ्रास्ट्रक्चर डेवलपमेन्ट एजेन्सी</span>
+            <span>Urban Road Infrastructure Development Agency</span>
+          </div>
+          <span className="brand-wave" aria-hidden="true" />
+          <img className="brand-emblem" src={upEmblem} alt="Government of Uttar Pradesh" />
+        </div>
       </header>
 
-      {/* TITLE */}
-      <div className="page-title-container">
-        <h1 className="page-title">URBAN GEO-PORTAL</h1>
-      </div>
-
-      {/* MAIN CONTENT */}
-      <div className="main-content">
-        {/* LEFT â€“ CM */}
-        <div className="left-side">
-          <div className="img-wrap large-circle">
+      <main className="login-main">
+        <div className="wrap hero">
+          <div className="cm-oval">
             <img src={cmYogi} alt="CM Yogi Adityanath" />
-            <div className="img-caption">
-              <span className="minister-name-large">Shri Yogi Adityanath</span>
-              <p className="minister-title-large">
+            <div className="cm-plate">
+              <strong>Shri Yogi Adityanath</strong>
+              <p>
                 Hon'ble Chief Minister
                 <br />
                 Uttar Pradesh
               </p>
             </div>
           </div>
-        </div>
 
-        {/* CENTER â€“ Road Image and Login */}
-        <div className="center-form">
-          <div
-            className="road-image-wrapper road-carousel-box"
-            onMouseEnter={() => setCarouselPaused(true)}
-            onMouseLeave={() => setCarouselPaused(false)}
-          >
-            <div className="road-carousel-fade">
-              {[cmGrid2, cmGrid3, cmGrid4].map((src, i) => (
-                <img
-                  key={i}
-                  src={src}
-                  alt={`CM Grid ${i + 1}`}
-                  className={`road-image road-carousel-fade-slide${
-                    i === carouselSlide ? " is-active" : ""
-                  }`}
-                />
-              ))}
-            </div>
-
-            <div className="road-carousel-scrim" />
-
-            <div className="road-carousel-dots">
-              {[0, 1, 2].map((i) => (
-                <span
-                  key={i}
-                  className={i === carouselSlide ? "is-active" : ""}
-                  onClick={() => setCarouselSlide(i)}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`Show slide ${i + 1}`}
-                />
-              ))}
-            </div>
-
+          <div className="call">
+            <h1 className="page-title">Urban Geo-Portal</h1>
             <button
               type="button"
               className="login-button"
@@ -290,72 +264,116 @@ export default function LoginPage() {
               Geo-Portal Login
             </button>
           </div>
-        </div>
 
-        {/* RIGHT â€“ Minister Cards */}
-        <div className="right-side">
-          <div className="grid-images top-ministers">
-            <div className="img-wrap small-circle">
-              <img src={minister1} alt="Minister 1" />
-              <div className="img-caption">
-                <span className="minister-name">Shri Arvind Kumar Sharma</span>
-                <p className="minister-title">
-                  Hon'ble Minister
-                  <br />
-                  Urban Development Department, Uttar Pradesh
-                </p>
-              </div>
-            </div>
-
-            <div className="img-wrap small-circle">
-              <img src={minister2} alt="Minister 2" />
-              <div className="img-caption">
-                <span className="minister-name">Shri Rakesh Rathor</span>
-                <p className="minister-title">
-                  Hon'ble Minister of State
-                  <br />
-                  Urban Development Department, Uttar Pradesh
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid-images bottom-ias">
-            <div className="img-wrap small-circle">
-              <img
-                src={secretary}
-                srcSet={`${secretarySmall} 1x, ${secretary} 2x`}
-                alt="Secretary"
-              />
-              <div className="img-caption">
-                <span className="minister-name">Shri P Guruprasad (I.A.S.)</span>
-                <p className="minister-title">
-                  Principal Secretary, Urban Development Department,
-                  <br />
-                  Urban Employment & Poverty Alleviation, Uttar Pradesh
-                </p>
-              </div>
-            </div>
-
-            <div className="img-wrap small-circle">
-              <img src={ceo} srcSet={`${ceoSmall} 1x, ${ceo} 2x`} alt="CEO" />
-              <div className="img-caption">
-                <span className="minister-name">Shri Mahendra Bahadur Singh (I.A.S.)</span>
-                <p className="minister-title">
-                  CEO URIDA, Special Secretary, Urban Development
-                  <br />
-                  Department, Director of Urban Transport, Uttar Pradesh
-                </p>
+          <div className="gallery">
+            <div
+              className="showcase"
+              role="group"
+              aria-label="CM Grids road works"
+              tabIndex={0}
+              onPointerEnter={(e) => {
+                if (e.pointerType === "mouse") setShowcaseSpeed(e.currentTarget, FAST);
+              }}
+              onPointerLeave={(e) => {
+                if (e.pointerType === "mouse") setShowcaseSpeed(e.currentTarget, 1);
+              }}
+              onPointerDown={(e) => {
+                if (e.pointerType === "mouse") return;
+                const el = e.currentTarget;
+                setShowcaseSpeed(el, el.dataset.fast ? 1 : FAST);
+              }}
+            >
+              <div className="showcase-track">
+                {[...workPhotos, ...workPhotos].map(({ src, frame }, i) => (
+                  <img
+                    key={i}
+                    src={src}
+                    className={frame}
+                    alt={i < workPhotos.length ? `CM Grids work, photo ${i + 1}` : ""}
+                    aria-hidden={i >= workPhotos.length}
+                  />
+                ))}
               </div>
             </div>
           </div>
-        </div>
-      </div>
 
-      {/* FOOTER MONOLITHIC */}
+          <section className="leaders" aria-label="Department leadership">
+            <ul>
+                <li className="leader">
+                  <img src={minister1} alt="Shri Arvind Kumar Sharma" />
+                  <div>
+                    <span className="minister-name">Shri Arvind Kumar Sharma</span>
+                    <p className="minister-title">
+                      Hon'ble Minister
+                      <br />
+                      <span className="role-part">Urban Development Department,</span>{" "}
+                      <span className="role-part">Uttar Pradesh</span>
+                    </p>
+                  </div>
+                </li>
+                <li className="leader">
+                  <img src={minister2} alt="Shri Rakesh Rathor" />
+                  <div>
+                    <span className="minister-name">Shri Rakesh Rathor</span>
+                    <p className="minister-title">
+                      Hon'ble Minister of State
+                      <br />
+                      <span className="role-part">Urban Development Department,</span>{" "}
+                      <span className="role-part">Uttar Pradesh</span>
+                    </p>
+                  </div>
+                </li>
+                <li className="leader">
+                  <img src={secretary} alt="Shri P Guruprasad" />
+                  <div>
+                    <span className="minister-name">Shri P Guruprasad&nbsp;(I.A.S.)</span>
+                    <p className="minister-title">
+                      Principal Secretary,
+                      <br />
+                      <span className="role-part">Urban Development Department,</span>{" "}
+                      <span className="role-part">Urban Employment &amp; Poverty Alleviation,</span>{" "}
+                      <span className="role-part">Uttar Pradesh</span>
+                    </p>
+                  </div>
+                </li>
+                <li className="leader">
+                  <img src={ceo} alt="Shri Mahendra Bahadur Singh" />
+                  <div>
+                    <span className="minister-name">Shri Mahendra Bahadur Singh&nbsp;(I.A.S.)</span>
+                    <p className="minister-title">
+                      CEO URIDA,
+                      <br />
+                      <span className="role-part">Special Secretary,</span>{" "}
+                      <span className="role-part">Urban Development Department,</span>{" "}
+                      <span className="role-part">Director of Urban Transport,</span>{" "}
+                      <span className="role-part">Uttar Pradesh</span>
+                    </p>
+                  </div>
+                </li>
+            </ul>
+          </section>
+        </div>
+      </main>
+
       <footer className="footer-native">
-        <div className="footer-content">
-          <img src={rsacBanner} alt="RSAC Banner" className="footer-banner" />
+        <div className="rsac-orbit" aria-hidden="true">
+          <img src={rsacMark} alt="" />
+          <span className="orbit-plane">
+            <span className="orbit-spin">
+              <span className="satellite" />
+            </span>
+          </span>
+        </div>
+        <p>
+          <strong>Remote Sensing Applications Centre, Uttar Pradesh</strong>
+          <em>Department of Science &amp; Technology, (Government of Uttar Pradesh)</em>
+        </p>
+        <div className="gis-layers" aria-hidden="true">
+          <span className="gis-stack">
+            <span className="gis-layer gis-imagery" />
+            <span className="gis-layer gis-roads" />
+            <span className="gis-layer gis-places" />
+          </span>
         </div>
         <span className="footer-version">v{APP_VERSION}</span>
       </footer>
