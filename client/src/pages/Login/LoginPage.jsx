@@ -56,6 +56,42 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
 
 
+  // Phones: tell each photo its distance from the middle of the strip (-1 to 1)
+  // so the stylesheet can bring the centre one into focus.
+  useEffect(() => {
+    if (!window.matchMedia) return undefined;
+    const phone = window.matchMedia(
+      "(max-width: 640px) and (prefers-reduced-motion: no-preference)"
+    );
+    let frame = 0;
+    const update = () => {
+      const showcase = document.querySelector(".showcase");
+      const track = showcase?.querySelector(".showcase-track");
+      if (!track) return;
+      const view = showcase.getBoundingClientRect();
+      const start = track.getBoundingClientRect().left;
+      const first = track.firstElementChild.offsetLeft;
+      const middle = view.left + view.width / 2;
+      for (const img of track.children) {
+        const centre = start + img.offsetLeft - first + img.offsetWidth / 2;
+        const d = Math.max(-1, Math.min(1, (centre - middle) / img.offsetWidth));
+        img.style.setProperty("--d", d.toFixed(3));
+        img.style.setProperty("--a", Math.abs(d).toFixed(3));
+      }
+      frame = requestAnimationFrame(update);
+    };
+    const toggle = () => {
+      cancelAnimationFrame(frame);
+      if (phone.matches) frame = requestAnimationFrame(update);
+    };
+    toggle();
+    phone.addEventListener("change", toggle);
+    return () => {
+      cancelAnimationFrame(frame);
+      phone.removeEventListener("change", toggle);
+    };
+  }, []);
+
   const closeLoginModal = () => {
     setShowLogin(false);
     stopCaptchaAudio();
