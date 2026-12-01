@@ -5,7 +5,11 @@ import path from 'path';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { pool } from '../config/db.js';
-import { blacklistToken, storeActiveToken, enforceSessionLimit, updateActiveTokenStatus, ensureActiveTokensTable, parseCookies, getClientIp } from '../middleware/authMiddleware.js';
+import { blacklistToken, storeActiveToken, clearActiveTokensForUser, getSessionIssuedAt, openSession, endSession, rotateSession, ensureActiveTokensTable, parseCookies, getClientIp } from '../middleware/authMiddleware.js';
+import { saveCaptcha, takeCaptcha, readCaptchaAnswer } from '../utils/captchaStore.js';
+import { renderCaptchaPng, CAPTCHA_CHARS } from '../utils/captchaImage.js';
+import { buildCaptchaWav } from '../utils/captchaAudio.js';
+import { tokenLifetimeMs } from '../utils/sessionLimits.js';
 
 // One account, up to this many devices logged in at once (e.g. phone +
 // browser) — logging in on one more evicts only the single oldest
@@ -15,12 +19,8 @@ dotenv.config();
 
 const cookieName = process.env.AUTH_COOKIE_NAME || 'auth_token';
 const captchaCookieName = process.env.CAPTCHA_COOKIE_NAME || 'auth_captcha';
-const absoluteTimeoutMs = Number(process.env.SESSION_ABSOLUTE_TIMEOUT_MS || 30 * 60 * 1000);
-const cookieMaxAgeMs = Number(process.env.JWT_COOKIE_MAX_AGE_MS || absoluteTimeoutMs);
-const jwtExpiresIn = process.env.JWT_EXPIRES_IN || `${Math.max(1, Math.floor(absoluteTimeoutMs / 60000))}m`;
 const lockoutWindowMs = 15 * 60 * 1000;
 const captchaTtlMs = Number(process.env.CAPTCHA_TTL_MS || 5 * 60 * 1000);
-const captchaStore = new Map();
 
 // Shared accounts used only by KMC/iGile field-task redirects (multiple
 // field staff sign in as the same account, identified afterward by the
@@ -75,15 +75,6 @@ const buildCookieOptions = (req, maxAge) => {
   };
 };
 
-const purgeExpiredCaptchas = () => {
-  const now = Date.now();
-  for (const [captchaId, entry] of captchaStore.entries()) {
-    if (!entry || entry.expiresAt <= now) {
-      captchaStore.delete(captchaId);
-    }
-  }
-};
-
 const sanitizeCaptchaInput = (value) =>
   String(value || '')
     .trim()
@@ -95,57 +86,10 @@ const hashCaptchaValue = (value) =>
 const generateCaptchaText = (length = 5) => {
   // The answer is case-sensitive, so lowercase letters that differ from their
   // capital only in size (c, k, p, s, u, v, w, x, z) are left out, as are i, l, o.
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabdefghjmnqrty23456789';
-  return Array.from({ length }, () => chars[crypto.randomInt(chars.length)]).join('');
+  return Array.from({ length }, () => CAPTCHA_CHARS[crypto.randomInt(CAPTCHA_CHARS.length)]).join('');
 };
 
-const buildCaptchaDataUrl = (value) => {
-  const chars = value.split('');
-  const width = 240;
-  const height = 74;
-  const curvedNoise = [
-    `<path d="M8,6 C28,18 18,48 50,58 S114,72 142,54" fill="none" stroke="rgba(72,114,221,0.58)" stroke-width="3.4" stroke-linecap="round"/>`,
-    `<path d="M86,18 C120,10 156,18 168,42 S188,72 214,68" fill="none" stroke="rgba(72,114,221,0.52)" stroke-width="3.1" stroke-linecap="round"/>`,
-    `<path d="M32,28 C76,46 116,30 150,42" fill="none" stroke="rgba(72,114,221,0.36)" stroke-width="2.1" stroke-linecap="round"/>`,
-  ].join('');
-  const textNodes = chars.map((char, idx) => {
-    const x = 26 + idx * 39;
-    const y = 40 + (idx % 2 === 0 ? 4 : -2);
-    const rotate = [-12, -4, 8, -7, 11][idx] || 0;
-    return `
-      <g transform="rotate(${rotate} ${x} ${y})">
-        <text x="${x}" y="${y}" font-family="Georgia, 'Times New Roman', serif" font-size="44" font-weight="700" fill="rgba(95,132,226,0.22)" stroke="rgba(95,132,226,0.18)" stroke-width="2.6">${char}</text>
-        <text x="${x}" y="${y}" font-family="Georgia, 'Times New Roman', serif" font-size="41" font-weight="700" fill="#5b7fdc">${char}</text>
-      </g>
-    `;
-  }).join('');
-  const dots = Array.from({ length: 90 }, (_, idx) => {
-    const cx = 8 + (idx * 17) % (width - 16);
-    const cy = 8 + (idx * 23) % (height - 16);
-    const r = idx % 5 === 0 ? 2 : 1.2;
-    const opacity = idx % 7 === 0 ? 0.36 : 0.22;
-    return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="rgba(81,123,223,${opacity})"/>`;
-  }).join('');
-  const svg = `
-    <svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="CAPTCHA">
-      <defs>
-        <filter id="captchaBlur" x="-10%" y="-10%" width="120%" height="120%">
-          <feGaussianBlur stdDeviation="0.35"/>
-        </filter>
-      </defs>
-      <rect width="${width}" height="${height}" rx="2" fill="#f7f8fc" stroke="#d7deef"/>
-      ${dots}
-      <g filter="url(#captchaBlur)">
-        ${textNodes}
-      </g>
-      ${curvedNoise}
-    </svg>
-  `.trim();
-  return `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
-};
-
-const consumeCaptcha = (req, res, captchaValue) => {
-  purgeExpiredCaptchas();
+const consumeCaptcha = async (req, res, captchaValue) => {
   const normalized = sanitizeCaptchaInput(captchaValue);
   if (!normalized) {
     return { ok: false, status: 400, message: 'CAPTCHA is required.' };
@@ -155,14 +99,13 @@ const consumeCaptcha = (req, res, captchaValue) => {
   if (!captchaId) {
     return { ok: false, status: 400, message: 'CAPTCHA is required.' };
   }
-  const entry = captchaStore.get(captchaId);
+  const entry = await takeCaptcha(captchaId);
   const cookieOptions = buildCookieOptions(req, captchaTtlMs);
   res.clearCookie(captchaCookieName, cookieOptions);
-  captchaStore.delete(captchaId);
   if (!entry) {
     return { ok: false, status: 400, message: 'CAPTCHA expired. Please try again.' };
   }
-  if (entry.expiresAt <= Date.now()) {
+  if (entry.expired) {
     return { ok: false, status: 400, message: 'CAPTCHA expired. Please try again.' };
   }
   if (entry.answerHash !== hashCaptchaValue(normalized)) {
@@ -243,6 +186,8 @@ const loadUsersTableInfo = async () => {
   let lockUntilCol;
   let mustChangePasswordCol;
   let passwordChangedAtCol;
+  let isActiveCol;
+  let deletedAtCol;
   if (selectedTarget) {
     const { rows: colRows } = await pool.query(
       `SELECT column_name FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2`,
@@ -258,6 +203,8 @@ const loadUsersTableInfo = async () => {
     lockUntilCol = resolveColumn(map, ['lock_until', 'locked_until']);
     mustChangePasswordCol = resolveColumn(map, ['must_change_password']);
     passwordChangedAtCol = resolveColumn(map, ['password_changed_at']);
+    isActiveCol = resolveColumn(map, ['is_active']);
+    deletedAtCol = resolveColumn(map, ['deleted_at']);
   } else {
     const best = await findBestUserTable();
     if (!best) {
@@ -273,6 +220,8 @@ const loadUsersTableInfo = async () => {
     lockUntilCol = resolveColumn(map, ['lock_until', 'locked_until']);
     mustChangePasswordCol = resolveColumn(map, ['must_change_password']);
     passwordChangedAtCol = resolveColumn(map, ['password_changed_at']);
+    isActiveCol = resolveColumn(map, ['is_active']);
+    deletedAtCol = resolveColumn(map, ['deleted_at']);
     usersTableCache.schema = best.schema;
     usersTableCache.table = best.table;
   }
@@ -296,6 +245,8 @@ const loadUsersTableInfo = async () => {
     lockUntilCol,
     mustChangePasswordCol,
     passwordChangedAtCol,
+    isActiveCol,
+    deletedAtCol,
   };
   return usersTableCache;
 };
@@ -322,34 +273,43 @@ const logEvent = (type, username, extra = {}) => {
   } catch {}
 };
 
-export const getCaptcha = (req, res) => {
-  purgeExpiredCaptchas();
+// Used by the server tests, which run in the same process. No route calls this.
+export const peekCaptchaForTest = (captchaId) => readCaptchaAnswer(captchaId);
+
+// Spoken form of the CAPTCHA the caller's cookie points to.
+export const getCaptchaAudio = async (req, res) => {
+  try {
+    const answer = await readCaptchaAnswer(parseCookies(req.headers.cookie)[captchaCookieName]);
+    if (!answer) return res.status(404).json({ success: false, message: 'CAPTCHA expired. Please try again.' });
+    res.set('Cache-Control', 'no-store');
+    return res.type('audio/wav').send(buildCaptchaWav(answer));
+  } catch (err) {
+    console.error('Could not build CAPTCHA audio:', err.message);
+    return res.status(500).json({ success: false, message: 'CAPTCHA audio unavailable. Please try again.' });
+  }
+};
+
+export const getCaptcha = async (req, res) => {
   const captchaValue = generateCaptchaText();
   const captchaId = crypto.randomUUID();
-  captchaStore.set(captchaId, {
-    answerHash: hashCaptchaValue(captchaValue),
-    expiresAt: Date.now() + captchaTtlMs,
-    ip: getClientIp(req),
-    userAgent: String(req.headers['user-agent'] || ''),
-  });
+  try {
+    await saveCaptcha(captchaId, hashCaptchaValue(captchaValue), captchaValue, captchaTtlMs);
+  } catch (err) {
+    console.error('Could not save CAPTCHA:', err.message);
+    return res.status(500).json({ success: false, message: 'CAPTCHA unavailable. Please try again.' });
+  }
   res.cookie(captchaCookieName, captchaId, buildCookieOptions(req, captchaTtlMs));
   return res.json({
     success: true,
     captcha: {
-      image: buildCaptchaDataUrl(captchaValue),
-      // Plaintext only for the frontend's audio ("speak the captcha")
-      // accessibility control — never sent back in any error message, and
-      // the actual answer check in consumeCaptcha() still validates
-      // server-side against answerHash, so this doesn't change what login
-      // requires. It does mean anyone reading this response can read the
-      // captcha directly instead of solving the image — an inherent
-      // trade-off of any client-side-spoken audio captcha, not something
-      // fixable without server-side text-to-speech.
-      audioText: captchaValue,
+      image: `data:image/png;base64,${renderCaptchaPng(captchaValue).toString('base64')}`,
       expiresInSeconds: Math.floor(captchaTtlMs / 1000),
     },
   });
 };
+
+// is_active left empty counts as active.
+const isDisabledUser = (user) => user.is_active === false || Boolean(user.deleted_at);
 
 export const login = async (req, res) => {
   const secret = process.env.JWT_SECRET;
@@ -367,7 +327,13 @@ export const login = async (req, res) => {
       message: 'This account is only available through an authorized field-task link.',
     });
   }
-  const captchaResult = consumeCaptcha(req, res, captcha);
+  let captchaResult;
+  try {
+    captchaResult = await consumeCaptcha(req, res, captcha);
+  } catch (err) {
+    console.error('Could not check CAPTCHA:', err.message);
+    return res.status(500).json({ success: false, message: 'Something went wrong. Please try again.' });
+  }
   if (!captchaResult.ok) {
     logEvent('login_captcha_failed', username, { ip: getClientIp(req) });
     // Unified user-facing wording regardless of the specific reason
@@ -402,6 +368,12 @@ export const login = async (req, res) => {
     const mustChangePasswordExpr = columns.mustChangePasswordCol
       ? `${quoteIdentifier(columns.mustChangePasswordCol)} AS must_change_password`
       : `NULL AS must_change_password`;
+    const isActiveExpr = columns.isActiveCol
+      ? `${quoteIdentifier(columns.isActiveCol)} AS is_active`
+      : `NULL AS is_active`;
+    const deletedAtExpr = columns.deletedAtCol
+      ? `${quoteIdentifier(columns.deletedAtCol)} AS deleted_at`
+      : `NULL AS deleted_at`;
     const sql = `
       SELECT
         ${userIdExpr},
@@ -411,7 +383,9 @@ export const login = async (req, res) => {
         ${cityExpr},
         ${failedAttemptsExpr},
         ${lockUntilExpr},
-        ${mustChangePasswordExpr}
+        ${mustChangePasswordExpr},
+        ${isActiveExpr},
+        ${deletedAtExpr}
       FROM ${tableRef}
       WHERE ${quoteIdentifier(columns.usernameCol)} = $1
       LIMIT 1
@@ -457,16 +431,16 @@ export const login = async (req, res) => {
       // supportsLockout is already false for admin accounts (see above), so
       // this increment never touches an admin's failed_attempts/lock_until.
       if (supportsLockout) {
-        const currentFailed = Number(user.failed_attempts || 0);
-        const nextFailed = currentFailed + 1;
-        const lockUntilNext = nextFailed >= 5 ? new Date(Date.now() + lockoutWindowMs) : null;
+        // Added in the database, so that guesses arriving together are all counted.
+        const failed = quoteIdentifier(columns.failedAttemptsCol);
+        const lock = quoteIdentifier(columns.lockUntilCol);
         const updateSql = `
           UPDATE ${tableRef}
-          SET ${quoteIdentifier(columns.failedAttemptsCol)} = $1,
-              ${quoteIdentifier(columns.lockUntilCol)} = $2
-          WHERE ${quoteIdentifier(columns.usernameCol)} = $3
+          SET ${failed} = COALESCE(${failed}, 0) + 1,
+              ${lock} = CASE WHEN COALESCE(${failed}, 0) + 1 >= 5 THEN $1::timestamptz ELSE NULL END
+          WHERE ${quoteIdentifier(columns.usernameCol)} = $2
         `;
-        await pool.query(updateSql, [nextFailed, lockUntilNext, user.username]);
+        await pool.query(updateSql, [new Date(Date.now() + lockoutWindowMs), user.username]);
       }
       logEvent('login_failed', username, { ip: req.ip });
       return res.status(401).json({ success: false, message: 'Invalid login credentials.' });
@@ -479,6 +453,12 @@ export const login = async (req, res) => {
         WHERE ${quoteIdentifier(columns.usernameCol)} = $3
       `;
       await pool.query(resetSql, [0, null, user.username]);
+    }
+    // Checked only after the password, and answered like a wrong password, so
+    // that the reply does not tell a stranger which accounts exist.
+    if (isDisabledUser(user)) {
+      logEvent('login_failed', username, { ip: getClientIp(req), reason: 'account_disabled' });
+      return res.status(401).json({ success: false, message: 'Invalid login credentials.' });
     }
     const userIdForToken = user.user_id ?? user.username;
     // Field-task/chainage is one shared login used by many field staff at
@@ -499,21 +479,18 @@ export const login = async (req, res) => {
       city: user.city || null,
       must_change_password: mustChangePassword,
     };
-    if (!isFieldTaskAccount) {
-      await enforceSessionLimit(userIdForToken, MAX_SESSIONS_PER_USER);
-    }
-    const token = jwt.sign(payload, secret, { expiresIn: jwtExpiresIn });
     const issuedAt = new Date();
-    const expiresAt = new Date(issuedAt.getTime() + absoluteTimeoutMs);
-    await storeActiveToken({
+    const lifetimeMs = tokenLifetimeMs(issuedAt);
+    const token = jwt.sign({ ...payload, jti: crypto.randomUUID() }, secret, { expiresIn: Math.ceil(lifetimeMs / 1000) });
+    await openSession({
       token,
       userId: userIdForToken,
       issuedAt,
-      expiresAt,
+      expiresAt: new Date(issuedAt.getTime() + lifetimeMs),
       ip: getClientIp(req),
       userAgent: String(req.headers['user-agent'] || ''),
-    });
-    res.cookie(cookieName, token, buildCookieOptions(req, cookieMaxAgeMs));
+    }, isFieldTaskAccount ? null : MAX_SESSIONS_PER_USER);
+    res.cookie(cookieName, token, buildCookieOptions(req, lifetimeMs));
     logEvent('login', user.username, { ip: req.ip, mustChangePassword });
     return res.json({ success: true, role: payload.role, city: payload.city, mustChangePassword, user: payload });
   } catch (err) {
@@ -532,6 +509,9 @@ export const login = async (req, res) => {
 // user. Requires an existing valid session (verifyToken applied on the
 // route), never a plaintext-password-in-URL reset link — this portal has
 // no forgot-password flow by design, only admin-initiated resets.
+// Used by the forced change after an administrator has set a temporary password;
+// that is the only password change the screens offer. Anyone else asks an
+// administrator to reset it.
 export const changePassword = async (req, res) => {
   const { newPassword, confirmPassword } = req.body || {};
   if (!newPassword || !confirmPassword) {
@@ -551,6 +531,27 @@ export const changePassword = async (req, res) => {
     const info = await loadUsersTableInfo();
     const { schema, table, columns } = info;
     const tableRef = `${quoteIdentifier(schema)}.${quoteIdentifier(table)}`;
+    const select = (column, name) => (column ? `${quoteIdentifier(column)} AS ${name}` : `NULL AS ${name}`);
+    const { rows } = await pool.query(
+      `SELECT ${select(columns.passwordCol, 'password_hash')}, ${select(columns.roleCol, 'role')},
+              ${select(columns.cityCol, 'city')}, ${select(columns.mustChangePasswordCol, 'must_change_password')},
+              ${select(columns.isActiveCol, 'is_active')}, ${select(columns.deletedAtCol, 'deleted_at')}
+         FROM ${tableRef} WHERE ${quoteIdentifier(columns.usernameCol)} = $1 LIMIT 1`,
+      [username]
+    );
+    const current = rows[0];
+    if (!current || isDisabledUser(current)) {
+      return res.status(401).json({ success: false, message: 'Unauthorized' });
+    }
+    if (FIELD_TASK_ONLY_USERNAMES.has(String(username).toLowerCase()) || !current.must_change_password) {
+      return res.status(403).json({ success: false, message: 'Please ask your administrator to reset your password.' });
+    }
+    const stored = String(current.password_hash || '');
+    const reused = stored.startsWith('$2') ? await bcrypt.compare(newPassword, stored) : newPassword === stored;
+    if (reused) {
+      return res.status(400).json({ success: false, message: 'Choose a password different from the temporary one.' });
+    }
+
     const hashed = await bcrypt.hash(newPassword, 10);
     const values = [hashed];
     const setParts = [`${quoteIdentifier(columns.passwordCol)} = $1`];
@@ -572,36 +573,33 @@ export const changePassword = async (req, res) => {
       return res.status(404).json({ success: false, message: 'User not found.' });
     }
 
-    // The JWT is stateless — req.user (and anything decoded from the old
-    // cookie on the *next* request) would still carry must_change_password:
-    // true from before this update, sending the user straight back to the
-    // force-change-password screen in an infinite loop. Reissue the session
-    // exactly as login() does, with the flag now cleared, and retire the
-    // old token so there isn't a stale duplicate sitting in active_tokens.
+    // Replace every session of this account with one new one. It keeps the
+    // sign-in time of the old one, so changing a password does not extend how
+    // long a login lasts.
     const secret = process.env.JWT_SECRET;
     if (secret) {
+      const issuedAt = (req.token && (await getSessionIssuedAt(req.token))) || new Date();
+      const lifetimeMs = tokenLifetimeMs(issuedAt);
+      const expiresAt = new Date(Date.now() + lifetimeMs);
       const payload = {
         user_id: req.user.user_id,
         username: req.user.username,
-        role: req.user.role,
-        city: req.user.city,
+        role: current.role || 'user',
+        city: current.city || null,
         must_change_password: false,
       };
-      const token = jwt.sign(payload, secret, { expiresIn: jwtExpiresIn });
-      const issuedAt = new Date();
-      const expiresAt = new Date(issuedAt.getTime() + absoluteTimeoutMs);
+      const token = jwt.sign({ ...payload, jti: crypto.randomUUID() }, secret, { expiresIn: Math.ceil(lifetimeMs / 1000) });
+      await clearActiveTokensForUser(payload.user_id);
       await storeActiveToken({
         token,
         userId: payload.user_id,
         issuedAt,
         expiresAt,
+        lastActivity: new Date(),
         ip: getClientIp(req),
         userAgent: String(req.headers['user-agent'] || ''),
       });
-      if (req.token) {
-        await updateActiveTokenStatus(req.token, 'password_changed');
-      }
-      res.cookie(cookieName, token, buildCookieOptions(req, cookieMaxAgeMs));
+      res.cookie(cookieName, token, buildCookieOptions(req, lifetimeMs));
     }
 
     logEvent('password_changed', username, { ip: getClientIp(req) });
@@ -617,11 +615,11 @@ export const changePassword = async (req, res) => {
 export const logout = async (req, res) => {
   const username = req.user?.username || 'unknown';
   const exp = req.user?.exp;
-  res.clearCookie(cookieName, buildCookieOptions(req, cookieMaxAgeMs));
+  res.clearCookie(cookieName, buildCookieOptions(req));
   if (req.token) {
     blacklistToken(req.token, exp);
     try {
-      await updateActiveTokenStatus(req.token, 'logged_out');
+      await endSession(req.token, 'logged_out');
     } catch (err) {
       const message = err instanceof Error ? err.message : 'logout_failed';
       logEvent('logout_failed', username, { ip: req.ip, error: message });
@@ -632,9 +630,19 @@ export const logout = async (req, res) => {
   return res.json({ success: true });
 };
 
-export const profile = (req, res) => {
+// The browser calls this while the user is active, so it is also where the
+// session's token is renewed.
+export const profile = async (req, res) => {
   if (!req.user) {
     return res.json({ success: false });
   }
-  return res.json({ success: true, user: req.user });
+  if (req.tokenFromCookie) {
+    try {
+      const renewed = await rotateSession(req.token, req.user);
+      if (renewed) res.cookie(cookieName, renewed.token, buildCookieOptions(req, renewed.lifetimeMs));
+    } catch (err) {
+      console.error('session renewal failed:', err?.message || err);
+    }
+  }
+  return res.json({ success: true, user: { ...req.user, session_ends_at: req.sessionEndsAt } });
 };

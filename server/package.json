@@ -6,7 +6,9 @@
   "type": "module",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "nodemon src/server.js"
+    "dev": "nodemon src/server.js",
+    "test:unit": "node --test test/unit.test.js test/session-limits.test.js",
+    "test:integration": "node --test --test-force-exit test/integration.test.js"
   },
   "keywords": [],
   "author": "",
@@ -25,6 +27,9 @@
     "node-cache": "^5.1.2",
     "pg": "^8.21.0",
     "sharp": "^0.35.3"
+  },
+  "overrides": {
+    "qs": "6.16.2"
   },
   "devDependencies": {
     "nodemon": "^3.0.2"

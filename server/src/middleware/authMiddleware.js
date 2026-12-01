@@ -6,6 +6,10 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { pool } from '../config/db.js';
 import { fieldTaskUsernames } from '../utils/cityAccess.js';
+import {
+  IDLE_MS, FIELD_TASK_IDLE_MS, MAX_LIFETIME_MS, ROTATE_AFTER_MS, ROTATION_OVERLAP_MS,
+  TOKEN_TTL_MS, isPastMaxLifetime, tokenLifetimeMs,
+} from '../utils/sessionLimits.js';
 dotenv.config();
 
 // __dirname-relative, not process.cwd()-relative: the old
@@ -20,15 +24,14 @@ const AUDIT_LOG_FILE = path.join(__dirname_auth, '..', '..', 'logs', 'audit.log'
 
 const cookieName = process.env.AUTH_COOKIE_NAME || 'auth_token';
 const tokenBlacklist = new Map();
-const idleTimeoutMs = Number(process.env.SESSION_IDLE_TIMEOUT_MS || 15 * 60 * 1000);
-const absoluteTimeoutMs = Number(process.env.SESSION_ABSOLUTE_TIMEOUT_MS || 30 * 60 * 1000);
+const idleTimeoutMs = IDLE_MS;
 // Field-task/chainage accounts (client/src/App.js:38 already special-cases
 // this same account list to a 30-minute idle allowance for its own local
 // "you're about to be logged out" countdown) — the server-side idle check
 // below must honor the same 30 minutes, or the server silently invalidates
 // the session at the global 15-minute default well before the client's own
 // UI expects it to, logging a mid-task field worker out without warning.
-const fieldTaskIdleTimeoutMs = Number(process.env.FIELD_TASK_SESSION_IDLE_TIMEOUT_MS || 30 * 60 * 1000);
+const fieldTaskIdleTimeoutMs = FIELD_TASK_IDLE_MS;
 const getIdleTimeoutMsForUser = (username) =>
   fieldTaskUsernames().has(String(username || "").toLowerCase().trim())
     ? fieldTaskIdleTimeoutMs
@@ -70,18 +73,21 @@ export const parseCookies = (cookieHeader) => {
     if (!trimmed) return acc;
     const eqIdx = trimmed.indexOf('=');
     if (eqIdx === -1) return acc;
-    const name = decodeURIComponent(trimmed.slice(0, eqIdx));
-    const value = decodeURIComponent(trimmed.slice(eqIdx + 1));
-    acc[name] = value;
+    try {
+      const name = decodeURIComponent(trimmed.slice(0, eqIdx));
+      const value = decodeURIComponent(trimmed.slice(eqIdx + 1));
+      acc[name] = value;
+    } catch {
+      // a badly encoded cookie is ignored; it must never stop the server
+    }
     return acc;
   }, {});
 };
 
-export const getClientIp = (req) => {
-  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-  const rawIp = forwarded || req.ip || req.socket?.remoteAddress || '';
-  return String(rawIp).replace(/^::ffff:/, '');
-};
+// req.ip is the address the load balancer saw (app.js trusts exactly one proxy).
+// The first X-Forwarded-For entry must not be used: the caller writes it.
+export const getClientIp = (req) =>
+  String(req.ip || req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
 
 const purgeExpiredTokens = () => {
   const now = Date.now();
@@ -149,12 +155,12 @@ export const ensureActiveTokensTable = async () => {
   return activeTokensReady;
 };
 
-export const storeActiveToken = async ({ token, userId, issuedAt, expiresAt, ip = null, userAgent = null }) => {
+export const storeActiveToken = async ({ token, userId, issuedAt, expiresAt, lastActivity = issuedAt, ip = null, userAgent = null }, db = pool) => {
   if (!token || !userId) return;
   await ensureActiveTokensTable();
   const tokenHash = hashToken(token);
   try {
-    await pool.query(
+    await db.query(
       `INSERT INTO active_tokens (token_hash, user_id, issued_at, expires_at, last_activity_time, status, ip_address, user_agent)
        VALUES ($1, $2, $3, $4, $5, 'active', $6, $7)
        ON CONFLICT (token_hash) DO UPDATE
@@ -165,12 +171,18 @@ export const storeActiveToken = async ({ token, userId, issuedAt, expiresAt, ip 
            status = 'active',
            ip_address = EXCLUDED.ip_address,
            user_agent = EXCLUDED.user_agent`,
-      [tokenHash, String(userId), issuedAt, expiresAt, issuedAt, ip, userAgent]
+      [tokenHash, String(userId), issuedAt, expiresAt, lastActivity, ip, userAgent]
     );
   } catch (err) {
     console.error('active_tokens insert failed:', err?.message || err);
     throw err;
   }
+};
+
+export const getSessionIssuedAt = async (token) => {
+  await ensureActiveTokensTable();
+  const { rows } = await pool.query('SELECT issued_at FROM active_tokens WHERE token_hash = $1', [hashToken(token)]);
+  return rows[0]?.issued_at ? new Date(rows[0].issued_at) : null;
 };
 
 export const revokeActiveToken = async (token) => {
@@ -213,11 +225,11 @@ export const clearActiveTokensForUser = async (userId) => {
 // logging in on a 3rd device evicts only the single oldest still-active
 // session (by issued_at), not every other session, so a second device
 // doesn't kick out a first one that's still within the allowed count.
-export const enforceSessionLimit = async (userId, maxSessions) => {
+export const enforceSessionLimit = async (userId, maxSessions, db = pool) => {
   if (!userId) return;
   await ensureActiveTokensTable();
   try {
-    const { rows } = await pool.query(
+    const { rows } = await db.query(
       `SELECT token_hash FROM active_tokens
        WHERE user_id = $1 AND status = 'active'
        ORDER BY issued_at ASC`,
@@ -226,7 +238,13 @@ export const enforceSessionLimit = async (userId, maxSessions) => {
     const overflow = rows.length - (maxSessions - 1);
     if (overflow <= 0) return;
     const toEvict = rows.slice(0, overflow).map((r) => r.token_hash);
-    await pool.query(
+    // Replaced tokens of an evicted sign-in must stop working with it.
+    await db.query(
+      `DELETE FROM active_tokens r USING active_tokens a
+       WHERE a.token_hash = ANY($1) AND r.status = 'rotated' AND r.user_id = a.user_id AND r.issued_at = a.issued_at`,
+      [toEvict]
+    );
+    await db.query(
       `UPDATE active_tokens SET status = 'session_limit_evicted' WHERE token_hash = ANY($1)`,
       [toEvict]
     );
@@ -243,8 +261,9 @@ export const enforceSessionLimit = async (userId, maxSessions) => {
 // above for why this exists). The idle/absolute-timeout checks below may
 // read a `last_activity_time` that's up to SESSION_CACHE_TTL_MS stale,
 // which is negligible against timeouts measured in minutes.
-const loadSessionEntry = async (token, tokenHash) => {
-  const cached = sessionCache.get(tokenHash);
+// fresh: read the database even if a cached copy exists.
+const loadSessionEntry = async (token, tokenHash, fresh = false) => {
+  const cached = fresh ? null : sessionCache.get(tokenHash);
   if (cached && Date.now() - cached.cachedAt < SESSION_CACHE_TTL_MS) {
     return { entry: cached.entry, fromCache: true };
   }
@@ -259,6 +278,124 @@ const loadSessionEntry = async (token, tokenHash) => {
   sessionCache.set(tokenHash, { entry, userId: entry?.user_id, cachedAt: Date.now() });
   return { entry, fromCache: false };
 };
+
+// Records a new sign-in. The device limit is checked and the session stored under
+// one database lock per account, so two logins arriving together cannot both get
+// the last free place. maxSessions null: no limit (shared field-task account).
+export const openSession = async (session, maxSessions) => {
+  await ensureActiveTokensTable();
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`session:${session.userId}`]);
+    if (maxSessions) await enforceSessionLimit(session.userId, maxSessions, client);
+    await storeActiveToken(session, client);
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+};
+
+// Ends one sign-in: its current token and any recently replaced ones.
+export const endSession = async (token, status) => {
+  if (!token) return;
+  await ensureActiveTokensTable();
+  await pool.query(
+    `DELETE FROM active_tokens r USING active_tokens a
+      WHERE a.token_hash = $1 AND r.token_hash <> a.token_hash AND r.status = 'rotated'
+        AND r.user_id = a.user_id AND r.issued_at = a.issued_at`,
+    [hashToken(token)]
+  );
+  await updateActiveTokenStatus(token, status);
+  invalidateSessionCacheForUser(sessionCache.get(hashToken(token))?.userId);
+};
+
+// Replaces the token of a session that is in use, once it is old enough. Returns
+// { token, lifetimeMs }, or null if nothing had to change.
+export const rotateSession = async (token, claims) => {
+  if (!token || !claims?.iat || Date.now() - claims.iat * 1000 < ROTATE_AFTER_MS) return null;
+  await ensureActiveTokensTable();
+  const oldHash = hashToken(token);
+  // Replaced tokens are remembered until they could no longer be presented, so
+  // that using one again is noticed.
+  await pool.query(
+    `DELETE FROM active_tokens WHERE status = 'rotated' AND last_activity_time < now() - $1 * interval '1 millisecond'`,
+    [TOKEN_TTL_MS]
+  );
+  // Taken with one statement: of several requests arriving together, one wins.
+  const { rows } = await pool.query(
+    `UPDATE active_tokens
+        SET status = 'rotated', expires_at = now() + $2 * interval '1 millisecond', last_activity_time = now()
+      WHERE token_hash = $1 AND status = 'active'
+      RETURNING user_id, issued_at, ip_address, user_agent`,
+    [oldHash, ROTATION_OVERLAP_MS]
+  );
+  sessionCache.delete(oldHash);
+  const row = rows[0];
+  if (!row) return null;
+  try {
+    const { iat, exp, ...payload } = claims;
+    const lifetimeMs = tokenLifetimeMs(row.issued_at);
+    const next = jwt.sign({ ...payload, jti: crypto.randomUUID() }, process.env.JWT_SECRET, {
+      expiresIn: Math.ceil(lifetimeMs / 1000),
+    });
+    await storeActiveToken({
+      token: next,
+      userId: row.user_id,
+      issuedAt: row.issued_at,
+      expiresAt: new Date(Date.now() + lifetimeMs),
+      lastActivity: new Date(),
+      ip: row.ip_address,
+      userAgent: row.user_agent,
+    });
+    // Copied inside the database: a JavaScript date would drop the microseconds,
+    // and the two rows must have exactly the same sign-in time.
+    await pool.query(
+      `UPDATE active_tokens n SET issued_at = o.issued_at
+         FROM active_tokens o WHERE n.token_hash = $1 AND o.token_hash = $2`,
+      [hashToken(next), oldHash]
+    );
+    return { token: next, lifetimeMs };
+  } catch (err) {
+    // Give the old token back rather than sign the user out.
+    await pool.query(
+      `UPDATE active_tokens SET status = 'active', expires_at = now() + interval '5 minutes' WHERE token_hash = $1`,
+      [oldHash]
+    );
+    sessionCache.delete(oldHash);
+    throw err;
+  }
+};
+
+// A replaced token used after its short overlap means two parties hold this
+// sign-in: its owner and someone with a copy. It is ended for both.
+const endReusedSignIn = async (req, entry) => {
+  const { rows } = await pool.query(
+    `UPDATE active_tokens SET status = 'token_reused'
+      WHERE user_id = $1 AND issued_at = (SELECT issued_at FROM active_tokens WHERE token_hash = $2)
+        AND status IN ('active', 'rotated')
+      RETURNING token_hash`,
+    [entry.user_id, entry.token_hash]
+  );
+  invalidateSessionCacheForUser(entry.user_id);
+  for (const row of rows) sessionCache.delete(row.token_hash);
+  console.warn(`[security] replaced session token used again; sign-in ended (user ${entry.user_id}, ip ${getClientIp(req)})`);
+};
+
+// Account and administration requests: never from a cached or replaced session.
+const isSensitive = (req) => /^\/api\/(auth|admin)\//.test(req.originalUrl || '');
+const allowsReplaced = (req) => !/^\/api\/(admin\/|auth\/change-password)/.test(req.originalUrl || '');
+
+const isUsable = (entry) => entry?.status === 'active' || entry?.status === 'rotated';
+// Only these causes are told to the browser.
+const SIGN_OUT_REASONS = new Set(['inactivated', 'session_limit_evicted', 'revoked_by_admin', 'session_expired', 'token_reused']);
+const unauthorized = (res, status) =>
+  res.status(401).json({ message: 'Unauthorized', ...(SIGN_OUT_REASONS.has(status) ? { reason: status } : {}) });
+
+const ALLOWED_BEFORE_PASSWORD_CHANGE = /^\/api\/auth\/(profile|change-password|logout)\/?(\?|$)/;
 
 export const verifyToken = async (req, res, next) => {
   const secret = process.env.JWT_SECRET;
@@ -283,24 +420,28 @@ export const verifyToken = async (req, res, next) => {
       return res.status(401).json({ message: 'Unauthorized' });
     }
     const tokenHash = hashToken(token);
-    const { entry, fromCache } = await loadSessionEntry(token, tokenHash);
-    if (!entry || entry.status !== 'active') {
-      return res.status(401).json({ message: 'Unauthorized' });
-    }
+    const { entry, fromCache } = await loadSessionEntry(token, tokenHash, isSensitive(req));
+    if (!isUsable(entry)) return unauthorized(res, entry?.status);
+    const replaced = entry.status === 'rotated';
+    if (replaced && !allowsReplaced(req)) return unauthorized(res);
     const now = new Date();
     const expiresAt = entry.expires_at ? new Date(entry.expires_at) : null;
     if (!expiresAt || expiresAt.getTime() <= now.getTime()) {
+      if (replaced) {
+        await endReusedSignIn(req, entry);
+        return unauthorized(res, 'token_reused');
+      }
       await updateActiveTokenStatus(token, 'session_expired');
-      return res.status(401).json({ message: 'Unauthorized' });
+      return unauthorized(res, 'session_expired');
     }
     const lastActivity = entry.last_activity_time ? new Date(entry.last_activity_time) : null;
     if (!lastActivity || now.getTime() - lastActivity.getTime() > getIdleTimeoutMsForUser(decoded?.username)) {
       await updateActiveTokenStatus(token, 'inactivated');
-      return res.status(401).json({ message: 'Unauthorized' });
+      return unauthorized(res, 'inactivated');
     }
-    if (now.getTime() - new Date(entry.issued_at).getTime() > absoluteTimeoutMs) {
-      await updateActiveTokenStatus(token, 'session_expired');
-      return res.status(401).json({ message: 'Unauthorized' });
+    if (isPastMaxLifetime(entry.issued_at, now.getTime())) {
+      await endSession(token, 'session_expired');
+      return unauthorized(res, 'session_expired');
     }
     // Only actually touch the DB when this request is the one that did a
     // real fetch (cache miss) — every request riding the cached entry
@@ -313,8 +454,15 @@ export const verifyToken = async (req, res, next) => {
         [now, tokenHash]
       );
     }
+    // A temporary password allows nothing except choosing a new one. The
+    // browser sends the user there; this holds for direct requests too.
+    if (decoded?.must_change_password && !ALLOWED_BEFORE_PASSWORD_CHANGE.test(req.originalUrl || '')) {
+      return res.status(403).json({ message: 'Please change your password first.', mustChangePassword: true });
+    }
     req.user = decoded;
     req.token = token;
+    req.tokenFromCookie = Boolean(cookies[cookieName]);
+    req.sessionEndsAt = MAX_LIFETIME_MS ? new Date(entry.issued_at).getTime() + MAX_LIFETIME_MS : null;
     next();
   } catch {
     return res.status(500).json({ message: 'Something went wrong. Please contact administrator.' });
@@ -344,14 +492,16 @@ export const tryVerifyToken = async (req, res, next) => {
       return next();
     }
     const tokenHash = hashToken(token);
-    const { entry, fromCache } = await loadSessionEntry(token, tokenHash);
-    if (!entry || entry.status !== 'active') {
+    const { entry, fromCache } = await loadSessionEntry(token, tokenHash, isSensitive(req));
+    if (!isUsable(entry)) {
       return next();
     }
+    const replaced = entry.status === 'rotated';
     const now = new Date();
     const expiresAt = entry.expires_at ? new Date(entry.expires_at) : null;
     if (!expiresAt || expiresAt.getTime() <= now.getTime()) {
-      await updateActiveTokenStatus(token, 'session_expired');
+      if (replaced) await endReusedSignIn(req, entry);
+      else await updateActiveTokenStatus(token, 'session_expired');
       return next();
     }
     const lastActivity = entry.last_activity_time ? new Date(entry.last_activity_time) : null;
@@ -359,8 +509,8 @@ export const tryVerifyToken = async (req, res, next) => {
       await updateActiveTokenStatus(token, 'inactivated');
       return next();
     }
-    if (now.getTime() - new Date(entry.issued_at).getTime() > absoluteTimeoutMs) {
-      await updateActiveTokenStatus(token, 'session_expired');
+    if (isPastMaxLifetime(entry.issued_at, now.getTime())) {
+      await endSession(token, 'session_expired');
       return next();
     }
     if (!fromCache) {
@@ -479,7 +629,8 @@ export async function runActiveTokensExpiryCheck() {
   try {
     await ensureActiveTokensTable();
     const now = new Date();
-    const absoluteTimeoutCutoff = new Date(now.getTime() - absoluteTimeoutMs);
+    // Age matters only if a firm limit is configured.
+    const absoluteTimeoutCutoff = new Date(MAX_LIFETIME_MS ? now.getTime() - MAX_LIFETIME_MS : 0);
 
     // Mark sessions as expired if their absolute timeout has passed
     const absoluteResult = await pool.query(

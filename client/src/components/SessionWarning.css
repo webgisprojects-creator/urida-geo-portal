@@ -1,0 +1,61 @@
+.session-warning {
+  position: fixed;
+  z-index: 100000;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: min(560px, calc(100vw - 24px));
+  padding: 14px 18px;
+  border: 2px solid #ff8d00;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 18px 44px -12px rgba(60, 36, 6, 0.45);
+  color: #1c1206;
+  font-family: "Segoe UI", system-ui, sans-serif;
+}
+
+.session-warning p {
+  margin: 4px 0 0;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.session-warning-time {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.session-warning button {
+  flex: none;
+  min-height: 44px;
+  margin-left: auto;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  background: #c85000;
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.session-warning button:focus-visible {
+  outline: 3px solid #1c1206;
+  outline-offset: 2px;
+}
+
+@media (max-width: 520px) {
+  .session-warning {
+    flex-direction: column;
+    align-items: stretch;
+    text-align: center;
+  }
+
+  .session-warning button {
+    margin: 0;
+  }
+}

@@ -8,6 +8,9 @@ import AdminPanel from "./pages/AdminPanel/AdminPanel.jsx";
 import ChainagePage from "./pages/ChainagePage";//chainage
 import ForceChangePassword from "./pages/Login/ForceChangePassword.jsx";
 
+import SessionWarning, { REASON_KEY, SignOutNotice } from "./components/SessionWarning";
+import { startSessionTimer } from "./utils/sessionTimer";
+
 const DSS = lazy(() => import("./components/DSS"));
 
 const SessionContext = createContext({
@@ -25,8 +28,10 @@ function App() {
 
   const [session, setSession] = useState({ loading: true, user: null });
 
+  const [warning, setWarning] = useState(null);
+
   useEffect(() => {
-    if (session.loading || !session.user) return;
+    if (session.loading || !session.user) return undefined;
     const configuredIdleMs = Number(process.env.REACT_APP_SESSION_IDLE_TIMEOUT_MS);
     const defaultIdleMs = Number.isFinite(configuredIdleMs) && configuredIdleMs > 0
       ? configuredIdleMs
@@ -36,66 +41,26 @@ function App() {
     // would log someone out mid-task far too aggressively for how this
     // account is actually used in the field.
     const isChainageAccount = String(session.user?.username || "").toLowerCase() === "chainage";
-    const idleMs = isChainageAccount ? 30 * 60 * 1000 : defaultIdleMs;
-    let idleTimer = null;
-    let lastPingAt = 0;
-    let lastActivityAt = Date.now();
-    let logoutStarted = false;
 
-    const doLogout = async () => {
-      if (logoutStarted) return;
-      logoutStarted = true;
-      try {
-        await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
-      } catch {
-      } finally {
-        setSession({ loading: false, user: null });
-        window.location.replace("/");
-      }
-    };
-
-    const schedule = () => {
-      if (idleTimer) clearTimeout(idleTimer);
-      const elapsed = Date.now() - lastActivityAt;
-      const remaining = Math.max(0, idleMs - elapsed);
-      idleTimer = setTimeout(doLogout, remaining);
-    };
-
-    const maybePing = () => {
-      const now = Date.now();
-      if (now - lastPingAt < 60 * 1000) return;
-      lastPingAt = now;
-      fetch("/api/auth/profile", { credentials: "include" })
-        .then((res) => {
-          if (res.status === 401 || res.status === 403) doLogout();
-        })
-        .catch(() => {});
-    };
-
-    const onActivity = () => {
-      lastActivityAt = Date.now();
-      schedule();
-      maybePing();
-    };
-
-    const onVisibilityChange = () => {
-      if (document.visibilityState !== "visible") return;
-      if (Date.now() - lastActivityAt >= idleMs) {
-        doLogout();
-        return;
-      }
-      schedule();
-      maybePing();
-    };
-
-    schedule();
-    const events = ["mousemove", "mousedown", "keydown", "touchstart", "scroll"];
-    events.forEach((evt) => window.addEventListener(evt, onActivity, { passive: true }));
-    document.addEventListener("visibilitychange", onVisibilityChange);
+    const stop = startSessionTimer({
+      idleMs: isChainageAccount ? 30 * 60 * 1000 : defaultIdleMs,
+      endsAt: session.user.session_ends_at,
+      onWarning: setWarning,
+      onSignOut: async (reason) => {
+        // Shown on the sign-in page.
+        if (reason) window.sessionStorage.setItem(REASON_KEY, reason);
+        try {
+          await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
+        } catch {
+        } finally {
+          setSession({ loading: false, user: null });
+          window.location.replace("/");
+        }
+      },
+    });
     return () => {
-      if (idleTimer) clearTimeout(idleTimer);
-      events.forEach((evt) => window.removeEventListener(evt, onActivity));
-      document.removeEventListener("visibilitychange", onVisibilityChange);
+      stop();
+      setWarning(null);
     };
   }, [session.loading, session.user]);
 
@@ -193,6 +158,8 @@ function App() {
 
   return (
     <SessionContext.Provider value={sessionValue}>
+      <SessionWarning warning={warning} />
+      {!session.loading && !session.user && <SignOutNotice />}
       <Router future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <Suspense fallback={null}>
           <Routes>

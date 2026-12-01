@@ -1,8 +1,9 @@
 /* Auth route definitions for login, profile, and logout. */
 import express from 'express';
 import rateLimit from 'express-rate-limit';
-import { getCaptcha, login, profile, logout, changePassword } from '../controllers/authController.js';
+import { getCaptcha, getCaptchaAudio, login, profile, logout, changePassword } from '../controllers/authController.js';
 import { verifyToken, tryVerifyToken, getClientIp } from '../middleware/authMiddleware.js';
+import { DatabaseRateStore } from '../utils/rateStore.js';
 
 const router = express.Router();
 
@@ -20,11 +21,13 @@ const loginLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   skipSuccessfulRequests: true,
+  store: new DatabaseRateStore('login'),
   keyGenerator: (req) => `${getClientIp(req)}:${String(req.body?.username || '').trim().toLowerCase() || 'anonymous'}`,
   message: { success: false, message: 'Too many login attempts. Please try again later.' },
 });
 
 router.get('/captcha', captchaLimiter, getCaptcha);
+router.get('/captcha/audio', captchaLimiter, getCaptchaAudio);
 router.post('/login', loginLimiter, login);
 router.get('/profile', verifyToken, profile);
 router.post('/change-password', verifyToken, changePassword);
