@@ -1,0 +1,10 @@
+[Unit]
+Description=Check backups and view sync, and tell a person about problems
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 /opt/db-backup/health.py /opt/db-backup/health.json
+TimeoutStartSec=15min
