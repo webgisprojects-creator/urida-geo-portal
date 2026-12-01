@@ -44,6 +44,23 @@ jobs:
           DB_PASS: ci-only-password
           DB_NAME: urida_test
 
+  client-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.2.2
+
+      - uses: actions/setup-node@v4.3.0
+        with:
+          node-version: '22'
+
+      - name: Client packages
+        run: npm --prefix client ci
+
+      - name: Screen tests
+        run: npm --prefix client test -- --watchAll=false
+        env:
+          CI: "true"
+
   # Installs and builds with the same commands as the deployment, which uses the
   # separate lock files in client/ and server/.
   deploy-install:

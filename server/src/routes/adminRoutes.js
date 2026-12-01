@@ -648,6 +648,7 @@ router.get("/active-tokens/summary", async (req, res) => {
         COUNT(*) FILTER (WHERE status = 'active')::int AS active_sessions,
         COUNT(*) FILTER (WHERE status <> 'active')::int AS inactive_sessions
       FROM ${tokenRef}
+      WHERE status <> 'rotated'
     `;
     const countsRes = await pool.query(countsSql);
     const counts = countsRes.rows[0] || {
@@ -687,6 +688,7 @@ router.get("/active-tokens/summary", async (req, res) => {
           LEFT JOIN ${userRef} u
             ON t.user_id = u.${quoteIdentifier(userIdCol)}::text
             OR t.user_id = u.${quoteIdentifier(usernameCol)}
+          WHERE t.status <> 'rotated'
           ORDER BY t.last_activity_time DESC NULLS LAST
           LIMIT $1 OFFSET $2
         `;
@@ -724,6 +726,11 @@ router.patch("/active-tokens/:tokenHash/revoke", async (req, res) => {
     const tokenTable = await findTableByName("active_tokens");
     if (!tokenTable) return res.status(404).json({ error: "active_tokens table not found" });
     const tokenRef = `${quoteIdentifier(tokenTable.table_schema)}.${quoteIdentifier(tokenTable.table_name)}`;
+    await pool.query(
+      `DELETE FROM ${tokenRef} r USING ${tokenRef} a
+        WHERE a.token_hash = $1 AND r.status = 'rotated' AND r.user_id = a.user_id AND r.issued_at = a.issued_at`,
+      [tokenHash]
+    );
     const result = await pool.query(
       `UPDATE ${tokenRef} SET status = 'revoked_by_admin' WHERE token_hash = $1 AND status = 'active'`,
       [tokenHash]
@@ -747,7 +754,7 @@ router.delete("/active-tokens/inactive", async (req, res) => {
     const tokenTable = await findTableByName("active_tokens");
     if (!tokenTable) return res.status(404).json({ error: "active_tokens table not found" });
     const tokenRef = `${quoteIdentifier(tokenTable.table_schema)}.${quoteIdentifier(tokenTable.table_name)}`;
-    const result = await pool.query(`DELETE FROM ${tokenRef} WHERE status <> 'active'`);
+    const result = await pool.query(`DELETE FROM ${tokenRef} WHERE status NOT IN ('active', 'rotated')`);
     return res.json({ status: "ok", cleared: result.rowCount || 0 });
   } catch (err) {
     console.error("admin session cleanup error:", err);

@@ -18,7 +18,9 @@ Object.assign(process.env, {
   // fixed here so that a developer's own .env cannot change the results
   SESSION_IDLE_TIMEOUT_MS: String(15 * 60 * 1000),
   FIELD_TASK_SESSION_IDLE_TIMEOUT_MS: String(30 * 60 * 1000),
-  SESSION_ABSOLUTE_TIMEOUT_MS: String(30 * 60 * 1000),
+  SESSION_MAX_LIFETIME_MS: '0',
+  // renewal after one second, so that it can be watched
+  SESSION_ROTATE_AFTER_MS: '1000',
   FIELD_TASK_ONLY_USERNAMES: 'chainage',
   MAX_SESSIONS_PER_USER: '50',
   DB_SSL: 'false',
@@ -27,7 +29,7 @@ Object.assign(process.env, {
 const { pool } = await import('../src/config/db.js');
 const { default: app } = await import('../src/app.js');
 const { peekCaptchaForTest } = await import('../src/controllers/authController.js');
-const { runActiveTokensExpiryCheck } = await import('../src/middleware/authMiddleware.js');
+const { runActiveTokensExpiryCheck, openSession } = await import('../src/middleware/authMiddleware.js');
 const { default: bcrypt } = await import('bcryptjs');
 
 const PASSWORD = `T9!${crypto.randomBytes(12).toString('hex')}`;
@@ -189,18 +191,18 @@ test('encroachment summary gives one row per zone with a percentage', async () =
     [['1', 8, 2, 25], ['2', 5, 0, 0]]);
 });
 
-test('session sweep closes only sessions that are really over', async () => {
+test('session sweep ends only idle sessions, never one for its age', async () => {
   await pool.query('DELETE FROM active_tokens');
   await pool.query(`
     INSERT INTO active_tokens (token_hash, user_id, issued_at, expires_at, last_activity_time, status) VALUES
       ('fresh',     'gzb',      now() - interval '5 min',  now() + interval '1 hour', now(),                       'active'),
       ('quiet20',   'chainage', now() - interval '25 min', now() + interval '1 hour', now() - interval '20 min',   'active'),
       ('abandoned', 'gzb',      now() - interval '29 min', now() + interval '1 hour', now() - interval '31 min',   'active'),
-      ('too_old',   'gzb',      now() - interval '40 min', now() + interval '1 hour', now(),                       'active')`);
+      ('long_work', 'gzb',      now() - interval '9 hours', now() + interval '1 hour', now(),                      'active')`);
   await runActiveTokensExpiryCheck();
   const { rows } = await pool.query('SELECT token_hash, status FROM active_tokens ORDER BY token_hash');
   assert.deepEqual(Object.fromEntries(rows.map((r) => [r.token_hash, r.status])),
-    { abandoned: 'inactivated', fresh: 'active', quiet20: 'active', too_old: 'session_expired' });
+    { abandoned: 'inactivated', fresh: 'active', long_work: 'active', quiet20: 'active' });
 });
 
 // ---- login safety ----
@@ -317,4 +319,77 @@ test('the login limit cannot be avoided by writing a forwarding header', async (
     statuses.push(response.status);
   }
   assert.equal(statuses.at(-1), 429, statuses.join(','));
+});
+
+// ---- sessions that last while in use ----
+
+const authCookie = (response) => response.headers.getSetCookie().find((c) => c.startsWith('auth_token='))?.split(';')[0];
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sessionsOf = async (user, status = 'active') => (await pool.query(
+  'SELECT issued_at, expires_at FROM active_tokens WHERE user_id = $1 AND status = $2', [user, status])).rows;
+
+test('an active session is renewed with a new token and keeps working past its old age limit', async () => {
+  await addUser('worker');
+  assert.equal((await login('worker')).status, 200);
+  const first = cookies.worker;
+  // signed in nine hours ago, still in use
+  await pool.query("UPDATE active_tokens SET issued_at = now() - interval '9 hours' WHERE user_id = 'worker'");
+  await pause(1100);
+  const renewed = await call('/api/auth/profile', { as: 'worker' });
+  assert.equal(renewed.status, 200);
+  const next = authCookie(renewed);
+  assert.ok(next && next !== first, 'a new token is issued');
+  cookies.worker = next;
+  assert.equal(await probe('worker'), 200);
+  assert.equal((await sessionsOf('worker')).length, 1, 'still one device');
+  cookies.old = first;
+  assert.equal(await probe('old'), 200, 'the old token works briefly, for requests already sent');
+  await pool.query("UPDATE active_tokens SET expires_at = now() - interval '1 second' WHERE user_id = 'worker' AND status = 'rotated'");
+  await pause(5200); // past the five-second session cache
+  assert.equal(await probe('old'), 401, 'then it stops');
+  assert.equal(await probe('worker'), 200);
+});
+
+test('requests arriving together renew a session only once', async () => {
+  await addUser('parallel');
+  assert.equal((await login('parallel')).status, 200);
+  await pause(1100);
+  const replies = await Promise.all(Array.from({ length: 5 }, () => call('/api/auth/profile', { as: 'parallel' })));
+  assert.deepEqual(replies.map((r) => r.status), [200, 200, 200, 200, 200]);
+  assert.equal(replies.filter(authCookie).length, 1);
+  assert.equal((await sessionsOf('parallel')).length, 1);
+});
+
+test('signing out also ends the replaced token', async () => {
+  await addUser('leaver');
+  assert.equal((await login('leaver')).status, 200);
+  cookies.old = cookies.leaver;
+  await pause(1100);
+  cookies.leaver = authCookie(await call('/api/auth/profile', { as: 'leaver' }));
+  assert.equal((await send('/api/auth/logout', 'leaver', 'POST')).status, 200);
+  assert.equal(await probe('leaver'), 401);
+  assert.equal(await probe('old'), 401);
+});
+
+test('an idle session ends and says why', async () => {
+  await addUser('sleeper');
+  assert.equal((await login('sleeper')).status, 200);
+  await pool.query("UPDATE active_tokens SET last_activity_time = now() - interval '16 minutes' WHERE user_id = 'sleeper'");
+  const response = await call('/api/auth/profile', { as: 'sleeper' });
+  assert.equal(response.status, 401);
+  assert.equal(response.json.reason, 'inactivated');
+});
+
+test('logins arriving together cannot pass the device limit', async () => {
+  const session = (n) => ({
+    token: `race-${n}`, userId: 'racer', issuedAt: new Date(Date.now() + n),
+    expiresAt: new Date(Date.now() + 60000),
+  });
+  await Promise.all([1, 2, 3, 4, 5, 6].map((n) => openSession(session(n), 2)));
+  assert.equal((await sessionsOf('racer')).length, 2);
+});
+
+test('the login attempt count is kept in the database for all app processes', async () => {
+  const { rows } = await pool.query("SELECT hits FROM public.rate_limits WHERE key LIKE 'login:%:target'");
+  assert.ok(rows[0]?.hits >= 5);
 });
