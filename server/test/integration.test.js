@@ -347,7 +347,9 @@ test('an active session is renewed with a new token and keeps working past its o
   await pool.query("UPDATE active_tokens SET expires_at = now() - interval '1 second' WHERE user_id = 'worker' AND status = 'rotated'");
   await pause(5200); // past the five-second session cache
   assert.equal(await probe('old'), 401, 'then it stops');
-  assert.equal(await probe('worker'), 200);
+  assert.equal(await probe('worker'), 401, 'and the whole sign-in ends, as the token may have been copied');
+  const after = await call('/api/auth/profile', { as: 'worker' });
+  assert.equal(after.json.reason, 'token_reused');
 });
 
 test('requests arriving together renew a session only once', async () => {
@@ -392,4 +394,35 @@ test('logins arriving together cannot pass the device limit', async () => {
 test('the login attempt count is kept in the database for all app processes', async () => {
   const { rows } = await pool.query("SELECT hits FROM public.rate_limits WHERE key LIKE 'login:%:target'");
   assert.ok(rows[0]?.hits >= 5);
+});
+
+test('a replaced token cannot be renewed, change a password or run admin requests', async () => {
+  await addUser('holder', { role: 'admin', city: null });
+  assert.equal((await login('holder')).status, 200);
+  cookies.old = cookies.holder;
+  await pause(1100);
+  cookies.holder = authCookie(await call('/api/auth/profile', { as: 'holder' }));
+  const again = await call('/api/auth/profile', { as: 'old' });
+  assert.equal(again.status, 200, 'still accepted during the overlap');
+  assert.equal(authCookie(again), undefined, 'but never renewed');
+  assert.equal((await call('/api/admin/users', { as: 'old' })).status, 401);
+  assert.equal((await send('/api/auth/change-password', 'old', 'POST', {})).status, 401);
+  assert.equal((await call('/api/admin/users', { as: 'holder' })).status, 200);
+});
+
+test('a signed-out token cannot be used again', async () => {
+  await addUser('replay');
+  assert.equal((await login('replay')).status, 200);
+  assert.equal(await probe('replay'), 200);
+  assert.equal((await send('/api/auth/logout', 'replay', 'POST')).status, 200);
+  assert.equal(await probe('replay'), 401);
+  assert.equal((await call('/api/auth/profile', { as: 'replay' })).status, 401);
+});
+
+test('wrong passwords sent together are all counted', async () => {
+  await addUser('guessed');
+  await Promise.all([1, 2, 3, 4, 5].map(() => login('guessed', { password: 'Wrong-9-password!' })));
+  const { rows } = await pool.query("SELECT failed_attempts, lock_until > now() AS locked FROM public.users WHERE username = 'guessed'");
+  assert.deepEqual(rows[0], { failed_attempts: 5, locked: true });
+  assert.equal((await login('guessed')).status, 429, 'the right password waits too');
 });

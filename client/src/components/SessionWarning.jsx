@@ -8,6 +8,7 @@ const REASONS = {
   session_limit_evicted: "You were signed out because this account signed in on another device.",
   revoked_by_admin: "An administrator signed you out.",
   session_expired: "Your session ended. Please sign in again.",
+  token_reused: "You were signed out for security: an old copy of your sign-in was used. Please sign in again.",
 };
 
 export const signOutMessage = (reason) => REASONS[reason] || null;

@@ -431,16 +431,16 @@ export const login = async (req, res) => {
       // supportsLockout is already false for admin accounts (see above), so
       // this increment never touches an admin's failed_attempts/lock_until.
       if (supportsLockout) {
-        const currentFailed = Number(user.failed_attempts || 0);
-        const nextFailed = currentFailed + 1;
-        const lockUntilNext = nextFailed >= 5 ? new Date(Date.now() + lockoutWindowMs) : null;
+        // Added in the database, so that guesses arriving together are all counted.
+        const failed = quoteIdentifier(columns.failedAttemptsCol);
+        const lock = quoteIdentifier(columns.lockUntilCol);
         const updateSql = `
           UPDATE ${tableRef}
-          SET ${quoteIdentifier(columns.failedAttemptsCol)} = $1,
-              ${quoteIdentifier(columns.lockUntilCol)} = $2
-          WHERE ${quoteIdentifier(columns.usernameCol)} = $3
+          SET ${failed} = COALESCE(${failed}, 0) + 1,
+              ${lock} = CASE WHEN COALESCE(${failed}, 0) + 1 >= 5 THEN $1::timestamptz ELSE NULL END
+          WHERE ${quoteIdentifier(columns.usernameCol)} = $2
         `;
-        await pool.query(updateSql, [nextFailed, lockUntilNext, user.username]);
+        await pool.query(updateSql, [new Date(Date.now() + lockoutWindowMs), user.username]);
       }
       logEvent('login_failed', username, { ip: req.ip });
       return res.status(401).json({ success: false, message: 'Invalid login credentials.' });

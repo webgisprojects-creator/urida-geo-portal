@@ -8,7 +8,7 @@ import { pool } from '../config/db.js';
 import { fieldTaskUsernames } from '../utils/cityAccess.js';
 import {
   IDLE_MS, FIELD_TASK_IDLE_MS, MAX_LIFETIME_MS, ROTATE_AFTER_MS, ROTATION_OVERLAP_MS,
-  isPastMaxLifetime, tokenLifetimeMs,
+  TOKEN_TTL_MS, isPastMaxLifetime, tokenLifetimeMs,
 } from '../utils/sessionLimits.js';
 dotenv.config();
 
@@ -261,8 +261,9 @@ export const enforceSessionLimit = async (userId, maxSessions, db = pool) => {
 // above for why this exists). The idle/absolute-timeout checks below may
 // read a `last_activity_time` that's up to SESSION_CACHE_TTL_MS stale,
 // which is negligible against timeouts measured in minutes.
-const loadSessionEntry = async (token, tokenHash) => {
-  const cached = sessionCache.get(tokenHash);
+// fresh: read the database even if a cached copy exists.
+const loadSessionEntry = async (token, tokenHash, fresh = false) => {
+  const cached = fresh ? null : sessionCache.get(tokenHash);
   if (cached && Date.now() - cached.cachedAt < SESSION_CACHE_TTL_MS) {
     return { entry: cached.entry, fromCache: true };
   }
@@ -318,11 +319,16 @@ export const rotateSession = async (token, claims) => {
   if (!token || !claims?.iat || Date.now() - claims.iat * 1000 < ROTATE_AFTER_MS) return null;
   await ensureActiveTokensTable();
   const oldHash = hashToken(token);
-  await pool.query(`DELETE FROM active_tokens WHERE status = 'rotated' AND expires_at < now()`);
+  // Replaced tokens are remembered until they could no longer be presented, so
+  // that using one again is noticed.
+  await pool.query(
+    `DELETE FROM active_tokens WHERE status = 'rotated' AND last_activity_time < now() - $1 * interval '1 millisecond'`,
+    [TOKEN_TTL_MS]
+  );
   // Taken with one statement: of several requests arriving together, one wins.
   const { rows } = await pool.query(
     `UPDATE active_tokens
-        SET status = 'rotated', expires_at = now() + $2 * interval '1 millisecond'
+        SET status = 'rotated', expires_at = now() + $2 * interval '1 millisecond', last_activity_time = now()
       WHERE token_hash = $1 AND status = 'active'
       RETURNING user_id, issued_at, ip_address, user_agent`,
     [oldHash, ROTATION_OVERLAP_MS]
@@ -357,9 +363,28 @@ export const rotateSession = async (token, claims) => {
   }
 };
 
+// A replaced token used after its short overlap means two parties hold this
+// sign-in: its owner and someone with a copy. It is ended for both.
+const endReusedSignIn = async (req, entry) => {
+  const { rows } = await pool.query(
+    `UPDATE active_tokens SET status = 'token_reused'
+      WHERE user_id = $1 AND issued_at = (SELECT issued_at FROM active_tokens WHERE token_hash = $2)
+        AND status IN ('active', 'rotated')
+      RETURNING token_hash`,
+    [entry.user_id, entry.token_hash]
+  );
+  invalidateSessionCacheForUser(entry.user_id);
+  for (const row of rows) sessionCache.delete(row.token_hash);
+  console.warn(`[security] replaced session token used again; sign-in ended (user ${entry.user_id}, ip ${getClientIp(req)})`);
+};
+
+// Account and administration requests: never from a cached or replaced session.
+const isSensitive = (req) => /^\/api\/(auth|admin)\//.test(req.originalUrl || '');
+const allowsReplaced = (req) => !/^\/api\/(admin\/|auth\/change-password)/.test(req.originalUrl || '');
+
 const isUsable = (entry) => entry?.status === 'active' || entry?.status === 'rotated';
 // Only these causes are told to the browser.
-const SIGN_OUT_REASONS = new Set(['inactivated', 'session_limit_evicted', 'revoked_by_admin', 'session_expired']);
+const SIGN_OUT_REASONS = new Set(['inactivated', 'session_limit_evicted', 'revoked_by_admin', 'session_expired', 'token_reused']);
 const unauthorized = (res, status) =>
   res.status(401).json({ message: 'Unauthorized', ...(SIGN_OUT_REASONS.has(status) ? { reason: status } : {}) });
 
@@ -388,13 +413,17 @@ export const verifyToken = async (req, res, next) => {
       return res.status(401).json({ message: 'Unauthorized' });
     }
     const tokenHash = hashToken(token);
-    const { entry, fromCache } = await loadSessionEntry(token, tokenHash);
+    const { entry, fromCache } = await loadSessionEntry(token, tokenHash, isSensitive(req));
     if (!isUsable(entry)) return unauthorized(res, entry?.status);
     const replaced = entry.status === 'rotated';
+    if (replaced && !allowsReplaced(req)) return unauthorized(res);
     const now = new Date();
     const expiresAt = entry.expires_at ? new Date(entry.expires_at) : null;
     if (!expiresAt || expiresAt.getTime() <= now.getTime()) {
-      if (replaced) return unauthorized(res);
+      if (replaced) {
+        await endReusedSignIn(req, entry);
+        return unauthorized(res, 'token_reused');
+      }
       await updateActiveTokenStatus(token, 'session_expired');
       return unauthorized(res, 'session_expired');
     }
@@ -456,7 +485,7 @@ export const tryVerifyToken = async (req, res, next) => {
       return next();
     }
     const tokenHash = hashToken(token);
-    const { entry, fromCache } = await loadSessionEntry(token, tokenHash);
+    const { entry, fromCache } = await loadSessionEntry(token, tokenHash, isSensitive(req));
     if (!isUsable(entry)) {
       return next();
     }
@@ -464,7 +493,8 @@ export const tryVerifyToken = async (req, res, next) => {
     const now = new Date();
     const expiresAt = entry.expires_at ? new Date(entry.expires_at) : null;
     if (!expiresAt || expiresAt.getTime() <= now.getTime()) {
-      if (!replaced) await updateActiveTokenStatus(token, 'session_expired');
+      if (replaced) await endReusedSignIn(req, entry);
+      else await updateActiveTokenStatus(token, 'session_expired');
       return next();
     }
     const lastActivity = entry.last_activity_time ? new Date(entry.last_activity_time) : null;
