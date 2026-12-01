@@ -300,7 +300,12 @@ test('a temporary password allows only choosing a new one', async () => {
   assert.equal((await login('fresh')).status, 200);
   const old = cookies.fresh;
   assert.equal(await probe('fresh'), 403);
-  assert.equal((await call('/api/auth/profile', { as: 'fresh' })).status, 200);
+  await pause(1100); // old enough to be renewed
+  const profile = await call('/api/auth/profile', { as: 'fresh' });
+  assert.equal(profile.status, 200);
+  // like a browser, continue with the renewed cookie
+  cookies.fresh = authCookie(profile);
+  assert.ok(cookies.fresh && cookies.fresh !== old, 'the token was renewed');
   const change = (value) => send('/api/auth/change-password', 'fresh', 'POST', { newPassword: value, confirmPassword: value });
   assert.equal((await change(PASSWORD)).status, 400, 'the temporary password cannot be kept');
   const { rows: before } = await pool.query("SELECT issued_at FROM active_tokens WHERE user_id = 'fresh' AND status = 'active'");
