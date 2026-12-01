@@ -76,5 +76,9 @@ CREATE TABLE mv_sync.cache_queue (
   id bigserial PRIMARY KEY, layer text NOT NULL, queued_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- the application asks which cities are managed, and then only reads their views
+GRANT USAGE ON SCHEMA mv_sync TO PUBLIC;
+GRANT SELECT ON mv_sync.enabled_city TO PUBLIC;
+
 RESET ROLE;
 COMMIT;

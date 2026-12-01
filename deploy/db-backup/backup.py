@@ -41,7 +41,8 @@ def checksum(path):
 def databases():
     out = sh("cd /tmp && sudo -n -u postgres psql -X -qAt -d template1 -c "
              "'select datname from pg_database where datallowconn and not datistemplate order by 1'")
-    names = out.split()
+    # the temporary copies of the restore test are not data to back up
+    names = [n for n in out.split() if not n.startswith(policy.RESTORE_PREFIX)]
     if not names:
         raise RuntimeError("no databases found")
     return names
@@ -66,6 +67,14 @@ def local_sets(folder):
     return found
 
 
+def remove_partials(folder):
+    """Files of a run that was killed before it finished."""
+    for name in os.listdir(folder):
+        if name.endswith(".partial") and policy.stamp_of(name[:-len(".partial")]):
+            os.remove(os.path.join(folder, name))
+            log(f"removed unfinished file {name}")
+
+
 def main():
     with open(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "backup.json"), encoding="utf-8") as f:
         cfg = json.load(f)
@@ -73,6 +82,7 @@ def main():
     os.makedirs(folder, mode=0o700, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
 
+    remove_partials(folder)
     previous = local_sets(folder)
     last = max(previous, default=None)
     expected = sum(os.path.getsize(os.path.join(folder, n)) for n in previous.get(last, []))
@@ -96,15 +106,19 @@ def main():
                 raise RuntimeError(f"database name not usable in a file name: {name}")
             path = os.path.join(folder, filename)
             files.append(path)
+            partial = shlex.quote(path + ".partial")
             sh(f"cd /tmp && umask 077 && nice -n 15 {command} | "
-               f"{gpg} --symmetric --cipher-algo AES256 -o {shlex.quote(path)}")
+               f"{gpg} --symmetric --cipher-algo AES256 -o {partial}")
             # prove the file decrypts and its content can be read from start to end
-            sh(f"cd /tmp && {gpg} -d {shlex.quote(path)} | {reader}")
-            log(f"made and verified {filename} ({os.path.getsize(path) // 1024 ** 2} MB)")
+            sh(f"cd /tmp && {gpg} -d {partial} | {reader}")
+            log(f"made and verified {filename} ({os.path.getsize(path + '.partial') // 1024 ** 2} MB)")
+        for path in files:  # the set gets its real names only when every file is good
+            os.rename(path + ".partial", path)
     except Exception:
         for path in files:  # only files this run created
-            if os.path.exists(path):
-                os.remove(path)
+            for made in (path, path + ".partial"):
+                if os.path.exists(made):
+                    os.remove(made)
         raise
 
     ssh = cfg["ssh_command"]  # e.g. ssh -i KEY -o BatchMode=yes user@host

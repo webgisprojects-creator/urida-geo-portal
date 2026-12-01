@@ -33,7 +33,8 @@ Application and GeoServer names do not change.
 - Never uses `CASCADE`. Skips the swap if the lock is not free within 5 seconds.
 - Zone/ward: number first, text list as fallback, number only if the table has no `_text` columns.
   `encroachment_summary` keeps grouping by the text value while the column exists.
-- Does nothing while `pg_dump` is connected.
+- Does nothing while `pg_dump` is connected, and drops a swap if a dump started or someone paused the job
+  during a build.
 
 ## Clubs
 
@@ -104,34 +105,34 @@ When GeoServer is on another machine and offers no HTTPS REST endpoint, use `sys
 4. Set `mode = 'on'` in `mv_sync.control` (needed once). The city's views are then checked against current data
    and replaced where their rows differ, including differences only in the zone/ward format.
 
-Commands: `mvsync.py status | pause [city] | resume [city] | release <view> | accept <view> | rebuild <city>`.
+Commands (as root or as `mv_sync_job`): `mvsync.py status | pause [city] | resume [city] | release <view> | accept <view> | rebuild <city>`.
 Undo for a city: `sql/deactivate_city.sql`.
 
 ## The application and the job
 
-No application change is required to switch a city on. The road-analysis route in `server/src/roadNetwork.js` and
-the `ensure*View` functions in `server/src/controllers/dssController.js` create a view only when it is missing,
-and the job replaces views in one transaction, so none goes missing. A refresh by the application keeps the same
-object and definition, which the job accepts. Two limits:
+For a city listed in `mv_sync.enabled_city`, the `ensure*View` functions in
+`server/src/controllers/dssController.js` neither create nor refresh views: they only read them. This matters
+because the SQL in the app gives different columns from the live views; an app-made replacement would be held by
+the job, and capturing it would adopt the wrong definition. If a view of a managed city goes missing, the job
+recreates it from its captured definition within minutes. For other cities, and where the job is not installed,
+the app behaves as before. Switching a city on or off takes effect without a restart. (The road-analysis route in
+`server/src/roadNetwork.js` is disabled.)
 
-- If someone drops a view and the application recreates it (with different columns), the job holds that view and
-  logs an alert.
-- The application can refresh only while its database user may do so. If that user loses superuser rights, remove
-  the refresh calls first; otherwise the street-light request fails.
-
-Making the application read-only towards views is still the cleaner end state.
+An installation made before this grant existed, with an app database user that is not a superuser, needs once:
+`GRANT USAGE ON SCHEMA mv_sync TO PUBLIC; GRANT SELECT ON mv_sync.enabled_city TO PUBLIC;`
 
 ## Not covered
 
 - GeoServer bounding boxes are not recalculated.
 - Responses through the load balancer can stay cached for up to 10 minutes (60 minutes for `/geoserver/gwc/`).
-- Alerts are only written to `mv_sync.run_log` and the service journal.
+- The job only records alerts (`mv_sync.run_log`, journal). `deploy/db-backup/health.py` sends them to a person.
+- `mv_sync.run_log` keeps 90 days (`log_keep_days`).
 - The job needs an encrypted URL to GeoServer for tile cache clearing; otherwise requests stay queued.
 - A new city or a new view is not created automatically.
 
 ## Tested
 
-- Unit tests: `python3 test_rules.py` (38, also run by CI).
+- Unit tests: `python3 test_rules.py` (43, also run by CI).
 - All 153 views compared read-only with pre-production (`compare.py`, 2026-11-27): 137 equal to the live view,
   16 equal to their original SQL on current data (those live views are stale). None differs.
 - Database scenarios: 95/95 passed on 2026-11-27 in a temporary copy of the Ghaziabad and Shahjahanpur schemas
@@ -155,8 +156,11 @@ Making the application read-only towards views is still the cleaner end state.
   `ward_no` became `text`). Row counts equal the map layers, the two replaced layers answer feature, filter and map
   requests, GeoServer accepted the cache clear through the tunnel, and a refresh run as the application's database
   user was accepted.
-- **Not yet observed:** `park_roads` in its night window, a replacement triggered by a real data change on the
-  live database, and any city other than Ghaziabad.
+- Live on pre-production up to 2026-12-01: `park_roads` rebuilt in its night window; 3 views replaced in all; no
+  view held, failing or rejected.
+- All 153 views compared again on 2026-12-01: 137 equal, 16 only stale, none different.
+- **Not yet observed:** any city other than Ghaziabad switched on, and the changes made on 2026-12-01 (swap
+  check, release, log clean-up, root use) against a real database: run the database scenarios.
 
 ### Running the database scenarios
 

@@ -48,6 +48,10 @@ def lit(value):
     return "'" + str(value).replace("'", "''") + "'"
 
 
+def is_root():
+    return getattr(os, "geteuid", lambda: -1)() == 0
+
+
 class Db:
     def __init__(self, cfg):
         # direct PostgreSQL connection; never through a transaction pooler
@@ -57,6 +61,9 @@ class Db:
         self.cmd += ["-p", str(cfg.get("port", 5432))]
         if cfg.get("user"):
             self.cmd += ["-U", cfg["user"]]
+            if not cfg.get("host") and is_root():
+                # local peer login: root has to run psql as the job's system user
+                self.cmd = ["runuser", "-u", cfg["user"], "--"] + self.cmd
 
     def run(self, sql, single_transaction=False):
         cmd = self.cmd + (["-1"] if single_transaction else []) + ["-f", "-"]
@@ -181,7 +188,7 @@ class Job:
         for view, v in self.views.items():
             try:
                 sig, missing = self.signature(view, facts)
-            except (SqlError, OSError, ValueError) as e:  # e.g. a definition file is missing
+            except (SqlError, OSError, ValueError, KeyError) as e:  # e.g. a definition file is missing
                 self.log(view, "alert", str(e))
                 continue
             expected = {facts[s]["oid"] for s in v["sources"]}
@@ -345,16 +352,26 @@ END $swap$;
                     swapped.append(view)
                 except SqlError as e:
                     if "lock timeout" in str(e):
-                        # busy is not a fault: try again later without counting a failure
-                        state = found[view]["state"]
-                        state["retry_after"] = time.time() + self.cfg["retry_seconds"]
-                        self.save(view, state)
-                        self.log(view, "retry_later", "view busy, swap skipped")
+                        self.retry_later(view, found[view]["state"], "view busy, swap skipped")
                     else:
                         self.fail(view, found[view]["state"], found[view]["sig"], str(e), False)
         for view in swapped:
             self.log(view, "swapped")
         return swapped
+
+    def may_swap(self, city):
+        """A build can take long: check again, just before replacing anything, that it is still wanted."""
+        return self.db.run(
+            "SELECT (SELECT mode FROM mv_sync.control) = 'on' "
+            f"AND EXISTS (SELECT 1 FROM mv_sync.enabled_city WHERE city = {lit(city)}) "
+            f"AND NOT EXISTS (SELECT 1 FROM mv_sync.paused_city WHERE city = {lit(city)}) "
+            "AND NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name LIKE 'pg_dump%');") == "t"
+
+    def retry_later(self, view, state, why):
+        """Not a fault: try again after a while without counting a failure."""
+        state["retry_after"] = time.time() + self.cfg["retry_seconds"]
+        self.save(view, state)
+        self.log(view, "retry_later", why)
 
     def process_club(self, views, facts, found):
         """Build each view of the club aside, check it, then swap the good ones."""
@@ -372,6 +389,10 @@ END $swap$;
                 continue
             (ready if result == "swap" else same).append(view)
             self.log(view, "built", result, int((time.time() - started) * 1000))
+        if ready and not self.may_swap(self.views[ready[0]]["city"]):
+            for view in ready:
+                self.retry_later(view, found[view]["state"], "paused or backup running, swap skipped")
+            ready = []
         if ready:
             ready = self.swap_club(ready, found)
         # the signature stored is the one taken before the build: later changes are caught next time
@@ -393,8 +414,12 @@ END $swap$;
         if not (url.startswith("https://") or url.startswith("http://127.0.0.1")):
             self.alert(None, "tile caches waiting: no encrypted GeoServer URL configured")
             return
-        with open(geo["credentials_file"], encoding="utf-8") as f:
-            user_pass = f.read().strip()
+        try:
+            with open(geo["credentials_file"], encoding="utf-8") as f:
+                user_pass = f.read().strip()
+        except (OSError, KeyError) as e:
+            self.alert(None, f"tile caches waiting: cannot read the GeoServer credentials: {e}")
+            return
         auth = "Basic " + base64.b64encode(user_pass.encode()).decode()
         for row in queue:
             body = f"<truncateLayer><layerName>{row['layer']}</layerName></truncateLayer>".encode()
@@ -405,7 +430,7 @@ END $swap$;
                     pass
             except OSError as e:
                 # keep it queued, but do not let one layer block the others
-                self.log(None, "alert", f"tile cache clear failed for {row['layer']}: {e}")
+                self.alert(None, f"tile cache clear failed for {row['layer']}: {e}")
                 continue
             self.db.run(f"DELETE FROM mv_sync.cache_queue WHERE id = {int(row['id'])};")
 
@@ -461,7 +486,7 @@ END $swap$;
             if due:
                 free = shutil.disk_usage(self.cfg.get("disk_path", "/")).free / 1024 ** 3
                 if free < self.cfg["min_free_gb"]:
-                    self.log(None, "alert", f"only {free:.0f} GB free, not building")
+                    self.alert(None, f"less than {self.cfg['min_free_gb']} GB free, not building")
                 else:
                     # one club (one city, one speed group) per run; see "clubs" in rules.py
                     club = rules.choose_club(
@@ -470,7 +495,8 @@ END $swap$;
                     self.process_club(club[2], facts, found)
             self.flush_cache()
         self.alerts(found, now)
-        self.db.run("UPDATE mv_sync.control SET last_run_at = now();")
+        self.db.run(f"DELETE FROM mv_sync.run_log WHERE at < now() - interval '{int(self.cfg.get('log_keep_days', 90))} days';\n"
+                    "UPDATE mv_sync.control SET last_run_at = now();")
 
 
 class Rejected(Exception):
@@ -496,6 +522,8 @@ def main(argv=None):
     with open(a.config, encoding="utf-8") as f:
         job = Job(json.load(f))
     if a.command == "tick":
+        if is_root():
+            ap.error("the job runs as its own user: systemctl start mv-sync")
         lock = single_instance(job.cfg.get("lock_file", "/run/mv-sync/lock"))
         if lock:
             job.tick()
@@ -505,25 +533,44 @@ def main(argv=None):
         print(job.db.run("SELECT view_name, CASE WHEN held THEN 'HELD ' || coalesce(held_reason, '') "
                          "WHEN built_sig IS DISTINCT FROM seen_sig THEN 'pending' ELSE 'ok' END "
                          "FROM mv_sync.view_state ORDER BY 1;"))
-    elif a.command in ("pause", "resume"):
-        if a.target:
-            sql = (f"INSERT INTO mv_sync.paused_city VALUES ({lit(a.target)}) ON CONFLICT DO NOTHING;"
-                   if a.command == "pause" else f"DELETE FROM mv_sync.paused_city WHERE city = {lit(a.target)};")
-        else:
-            sql = f"UPDATE mv_sync.control SET mode = {lit('off' if a.command == 'pause' else 'observe')};"
-        job.db.run(sql)
-        if not a.target and a.command == "resume":
-            print("mode is now observe; set mode = 'on' in mv_sync.control to build again")
     else:
-        if not a.target:
-            ap.error("target required")
-        column = "city" if a.command == "rebuild" else "view_name"
-        change = {"release": "held = false, fail_count = 0, rejected_sig = NULL, retry_after = NULL, "
-                             "expected_oid = NULL",
-                  "accept": "held = false, fail_count = 0, rejected_sig = NULL, retry_after = NULL, accept_rows = true",
-                  "rebuild": "built_sig = NULL, rejected_sig = NULL, retry_after = NULL, "
-                             "first_change_at = 0, last_change_at = 0"}
-        job.db.run(f"UPDATE mv_sync.view_state SET {change[a.command]} WHERE {column} = {lit(a.target)};")
+        problem = target_problem(job.views, a.command, a.target)
+        if problem:
+            ap.error(problem)
+        job.db.run(command_sql(a.command, a.target))
+        if a.command == "resume" and not a.target:
+            print("mode is now observe; set mode = 'on' in mv_sync.control to build again")
+
+
+def target_problem(views, command, target):
+    """Why this command cannot act on this target, or None. A typing mistake must not pass silently."""
+    if command in ("pause", "resume") and not target:
+        return None
+    if not target:
+        return "target required"
+    if command in ("release", "accept"):
+        return None if target in views else f"no such view: {target} (use schema.name)"
+    return None if target in {v["city"] for v in views.values()} else f"no such city: {target}"
+
+
+def command_sql(command, target):
+    if command in ("pause", "resume"):
+        if not target:
+            return f"UPDATE mv_sync.control SET mode = {lit('off' if command == 'pause' else 'observe')};"
+        if command == "pause":
+            return f"INSERT INTO mv_sync.paused_city VALUES ({lit(target)}) ON CONFLICT DO NOTHING;"
+        return f"DELETE FROM mv_sync.paused_city WHERE city = {lit(target)};"
+    column = "city" if command == "rebuild" else "view_name"
+    cleared = "held = false, fail_count = 0, rejected_sig = NULL, retry_after = NULL"
+    change = {
+        # forget the known object only if the live one is another (recreated by hand, then captured):
+        # a view the job built itself no longer matches the capture and would be held again at once
+        "release": f"{cleared}, expected_oid = CASE WHEN expected_oid = to_regclass(view_name)::oid::bigint "
+                   "THEN expected_oid END",
+        "accept": f"{cleared}, accept_rows = true",
+        "rebuild": "built_sig = NULL, rejected_sig = NULL, retry_after = NULL, first_change_at = 0, last_change_at = 0",
+    }[command]
+    return f"UPDATE mv_sync.view_state SET {change} WHERE {column} = {lit(target)};"
 
 
 if __name__ == "__main__":

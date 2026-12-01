@@ -11,6 +11,7 @@
   "max_failures": 3,
   "stale_alert_seconds": 1800,
   "retry_seconds": 300,
+  "log_keep_days": 90,
   "overdue_seconds": 3600,
   "verify_every_seconds": 72000,
   "verify_window": [20, 23],

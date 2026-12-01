@@ -1,0 +1,9 @@
+[Unit]
+Description=Run the restore test on Saturdays at 19:30 UTC (Sunday 01:00 IST)
+
+[Timer]
+OnCalendar=Sat *-*-* 19:30:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

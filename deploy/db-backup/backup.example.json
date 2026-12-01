@@ -14,6 +14,10 @@
     "/etc/systemd/system/urida-db-backup.service",
     "/etc/systemd/system/urida-db-backup.timer",
     "/opt/mv-sync",
-    "/etc/mv-sync"
+    "/etc/mv-sync",
+    "/etc/systemd/system/urida-restore-test.service",
+    "/etc/systemd/system/urida-restore-test.timer",
+    "/etc/systemd/system/urida-health.service",
+    "/etc/systemd/system/urida-health.timer"
   ]
 }

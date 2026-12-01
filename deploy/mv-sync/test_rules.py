@@ -1,5 +1,7 @@
 import unittest
+from unittest import mock
 
+import mvsync
 import mvsync
 import rules
 
@@ -278,6 +280,62 @@ class Validation(unittest.TestCase):
         self.assertIsNotNone(rules.check_rows(100, 0, 0.2))
         self.assertIsNotNone(rules.check_rows(100, 50, 0.2))
         self.assertIsNone(rules.check_rows(0, 0, 0.2))
+
+
+class JobCommands(unittest.TestCase):
+    VIEWS = {"agra.mv_agra_park_roads": {"city": "agra"}}
+
+    def job(self, answers=None, config=None):
+        job = mvsync.Job.__new__(mvsync.Job)
+        job.cfg = dict({"retry_seconds": 300}, **(config or {}))
+        job.views = self.VIEWS
+        job.db = mock.Mock()
+        job.db.run.return_value = answers
+        return job
+
+    def test_unknown_targets_are_refused(self):
+        for command, target in (("release", "agra.mv_agra_park_road"), ("accept", None),
+                                ("pause", "agraa"), ("rebuild", "agra.mv_agra_park_roads")):
+            self.assertIsNotNone(mvsync.target_problem(self.VIEWS, command, target), (command, target))
+        for command, target in (("release", "agra.mv_agra_park_roads"), ("pause", None),
+                                ("resume", "agra"), ("rebuild", "agra")):
+            self.assertIsNone(mvsync.target_problem(self.VIEWS, command, target), (command, target))
+
+    def test_release_keeps_the_view_the_job_knows(self):
+        sql = mvsync.command_sql("release", "agra.mv_agra_park_roads")
+        self.assertIn("CASE WHEN expected_oid = to_regclass(view_name)::oid::bigint THEN expected_oid END", sql)
+        self.assertNotIn("expected_oid", mvsync.command_sql("accept", "agra.mv_agra_park_roads"))
+
+    def test_root_runs_psql_as_the_job_user(self):
+        cfg = {"database": "db", "user": "mv_sync_job"}
+        with mock.patch("mvsync.is_root", return_value=True):
+            self.assertEqual(mvsync.Db(cfg).cmd[:4], ["runuser", "-u", "mv_sync_job", "--"])
+            self.assertEqual(mvsync.Db(dict(cfg, host="h")).cmd[0], "psql")
+        with mock.patch("mvsync.is_root", return_value=False):
+            self.assertEqual(mvsync.Db(cfg).cmd[0], "psql")
+
+    def test_no_swap_when_paused_or_backup_running(self):
+        job = self.job()
+        found = {"agra.mv_agra_park_roads": {"sig": "s", "state": {}, "repoint": False}}
+        job.clean_build_schema = mock.Mock()
+        job.build = mock.Mock(return_value="swap")
+        job.may_swap = mock.Mock(return_value=False)
+        job.swap_club = mock.Mock()
+        job.save = mock.Mock()
+        job.log = mock.Mock()
+        job.view_identity = mock.Mock(return_value={})
+        job.process_club(list(found), {}, found)
+        job.swap_club.assert_not_called()
+        saved = job.save.call_args.args[1]
+        self.assertNotIn("built_sig", saved)
+        self.assertGreater(saved["retry_after"], 0)
+
+    def test_missing_credentials_raise_an_alert_not_a_crash(self):
+        job = self.job(config={"geoserver": {"url": "http://127.0.0.1:1/g", "credentials_file": "/no/such"}})
+        job.db.json.return_value = [{"id": 1, "layer": "w:l"}]
+        job.alert = mock.Mock()
+        job.flush_cache()
+        self.assertIn("credentials", job.alert.call_args.args[1])
 
 
 if __name__ == "__main__":

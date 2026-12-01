@@ -3,5 +3,8 @@
   "min_free_gb": 50,
   "keep_daily": 7,
   "keep_weekly": 4,
-  "max_total_gb": 30
+  "max_total_gb": 30,
+  "max_recent_gb": 20,
+  "protect_days": 7,
+  "max_stamp_age_hours": 48
 }
