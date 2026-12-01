@@ -351,6 +351,13 @@ export const rotateSession = async (token, claims) => {
       ip: row.ip_address,
       userAgent: row.user_agent,
     });
+    // Copied inside the database: a JavaScript date would drop the microseconds,
+    // and the two rows must have exactly the same sign-in time.
+    await pool.query(
+      `UPDATE active_tokens n SET issued_at = o.issued_at
+         FROM active_tokens o WHERE n.token_hash = $1 AND o.token_hash = $2`,
+      [hashToken(next), oldHash]
+    );
     return { token: next, lifetimeMs };
   } catch (err) {
     // Give the old token back rather than sign the user out.
