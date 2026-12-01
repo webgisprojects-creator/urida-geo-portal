@@ -190,8 +190,9 @@ router.get("/users", async (req, res) => {
   try {
     const { tableRef, selected } = await getUsersContext();
 
+    // The password column is used to write passwords and is never sent out.
     const selectParts = Object.entries(selected)
-      .filter(([, col]) => !!col)
+      .filter(([alias, col]) => !!col && alias !== "password")
       .map(([alias, col]) => `${quoteIdentifier(col)} AS ${quoteIdentifier(alias)}`);
 
     if (selectParts.length === 0) {

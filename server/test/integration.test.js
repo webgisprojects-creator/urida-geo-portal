@@ -228,6 +228,18 @@ test('disabled and deleted accounts cannot log in; an empty is_active still can'
   assert.equal((await login('legacy')).status, 200);
 });
 
+test('the admin user list never includes passwords', async () => {
+  assert.equal((await login('boss')).status, 200);
+  const response = await call('/api/admin/users', { as: 'boss' });
+  assert.equal(response.status, 200);
+  assert.ok(response.json.users.length > 0);
+  for (const user of response.json.users) {
+    assert.ok(user.username, 'names are still listed');
+    assert.ok(!('password' in user) && !('password_hash' in user), user.username);
+  }
+  assert.doesNotMatch(response.body.toString(), /\$2[aby]\$\d\d\$/);
+});
+
 test('admin actions end the sessions of the account at once', async () => {
   const actions = {
     deactivate: (id) => send(`/api/admin/users/${id}/status`, 'boss', 'PATCH', { is_active: false }),
