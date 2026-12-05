@@ -1180,8 +1180,8 @@ body.login-page,
   right: 16px;
   border: none;
   background: #f1f5f9;
-  width: 32px;
-  height: 32px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -1323,6 +1323,35 @@ body.login-page,
   outline: none;
   border-color: var(--color-primary);
   background: #ffffff;
+}
+
+.form__input:focus-visible,
+.form__button:focus-visible,
+.close-btn:focus-visible,
+.captcha-action-btn:focus-visible,
+.password-toggle:focus-visible {
+  outline: 3px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.form__input--with-toggle {
+  padding-right: 48px;
+}
+
+.password-toggle {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  min-width: 40px;
+  min-height: 40px;
+  background: none;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  color: #475569;
+  font-size: 16px;
+  padding: 0;
 }
 
 /* Hide browser's built-in password reveal icon (Chrome/Edge/Safari) */

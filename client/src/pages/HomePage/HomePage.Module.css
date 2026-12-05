@@ -2417,3 +2417,16 @@ body {
     min-width: 220px;
   }
 }
+
+/* Keyboard focus rings for the map controls. */
+.map-btn:focus-visible,
+.basemap-card:focus-visible,
+.layer-toggle-switch:focus-visible,
+.profile-dropdown-item:focus-visible,
+.overlay-toggle:focus-visible,
+.map-reset-btn:focus-visible,
+.select-field:focus-visible,
+.feature-progress-notice__close:focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 2px;
+}

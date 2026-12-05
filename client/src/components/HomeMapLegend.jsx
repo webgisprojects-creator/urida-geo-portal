@@ -162,7 +162,8 @@ const DynamicLegendItem = ({ layerName, label, isManual, items, baseUrl, style, 
 };
 
 const HomeMapLegend = ({ layers }) => {
-    const [minimized, setMinimized] = useState(false);
+    // Starts collapsed on phones so it does not cover the map.
+    const [minimized, setMinimized] = useState(() => typeof window !== "undefined" && window.innerWidth <= 640);
     const [position, setPosition] = useState(null);
     const [isDragging, setIsDragging] = useState(false);
     const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
@@ -239,6 +240,8 @@ const HomeMapLegend = ({ layers }) => {
                 <button
                     onClick={(e) => { e.stopPropagation(); setMinimized(!minimized); }}
                     title={minimized ? "Expand" : "Minimize"}
+                    aria-label={minimized ? "Expand legend" : "Minimize legend"}
+                    aria-expanded={!minimized}
                     style={{
                         border: "none", background: "transparent", cursor: "pointer",
                         color: "#1f2a3a", padding: 0, width: "20px", height: "20px", display: "flex",
