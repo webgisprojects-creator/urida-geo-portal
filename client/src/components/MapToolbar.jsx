@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import "../assets/styles/Dashboard.css";
 import QueryPanel from "./QueryPanel";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { isChainageAvailable, chainageUnavailableMessage } from "../utils/chainageAvailability";
 import { isStreetViewAvailable, streetViewUnavailableMessage } from "../utils/streetViewAvailability";
 import { DSS_MODULE_ORDER, resolveDssModule, DSS_STATUS } from "../assets/configs/dssLayerConfig";
@@ -107,26 +107,21 @@ const MapToolbar = ({
   }, [activeDssModule]);
 
   const [showSearchBox, setShowSearchBox] = useState(false);
-  const [selectedRoads, setSelectedRoads] = useState({});
-  const [roadList, setRoadList] = useState([]);
 
   const [zones, setZones] = useState([]);
   const [hasZones, setHasZones] = useState(true);
 
-  const [selectedRoad, setSelectedRoad] = useState("null");
   const [nestedList, setNestedList] = useState([]);
   const [nestedTitle, setNestedTitle] = useState("");
   const navigate = useNavigate();
 
   const [activeTool, setActiveTool] = useState(null);
-  const [activeQueryTab, setActiveQueryTab] = useState("attributes");
   const [selectedZone, setSelectedZone] = useState(null);
   const [isAllRoadsSelected, setIsAllRoadsSelected] = useState(false); // ⭐ NEW STATE
   // Which LEVEL-2 drill-downs have data in the current scope (selected
   // zone / all roads / no-zone city). null = not yet known → show all.
   const [availableOptions, setAvailableOptions] = useState(null);
   const zoneSummaryRef = useRef(null); // {key: "city|scope", data}
-  const [contextNode, setContextNode] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
   const searchTimeoutRef = useRef(null);
   const placeSearchAbortRef = useRef(null);
@@ -138,7 +133,6 @@ const MapToolbar = ({
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
-  const dropdownRef = useRef(null);
   const controlsPanelRef = useRef(null);
   const searchPanelRef = useRef(null);
   const [controlsPanelHeight, setControlsPanelHeight] = useState(0);
@@ -146,7 +140,6 @@ const MapToolbar = ({
   // const [isRoadDropdownOpen, setIsRoadDropdownOpen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(false);
 
-  const cityCode = city?.toLowerCase() || "lucknow";
   const cityLabel = city
     ? `${city.charAt(0).toUpperCase()}${city.slice(1)}`
     : "City";
@@ -420,13 +413,6 @@ const MapToolbar = ({
     }
   };
 
-  const handleRoadNetworkSelect = (roadType, isChecked) => {
-    setSelectedRoads((prev) => ({
-      ...prev,
-      [roadType]: isChecked,
-    }));
-  };
-
   // Field-task mode scopes the search dropdown/results to the locked ward
   // set (target ward + neighbors) instead of the whole city — appended to
   // every /search call below, a no-op string when not in that mode.
@@ -507,21 +493,6 @@ const MapToolbar = ({
   //   if (!showSearchBox) return;
   //   ...
   // }, [showSearchBox, city]);
-
-  const applySelectedRoad = () => {
-    if (!selectedRoad) {
-      alert("Please select a road.");
-      return;
-    }
-    if (onRoadSelected) onRoadSelected(selectedRoad);
-    setShowSearchBox(false);
-  };
-
-  const handleRoadSelectChange = (event) => {
-    const road = event.target.value;
-    setSelectedRoad(road);
-    if (onRoadSelected) onRoadSelected(road);
-  };
 
   const handleSearch = async (query) => {
     // If query is empty, reload default list (page 1)
@@ -785,13 +756,6 @@ const MapToolbar = ({
     if (!place) return;
     onPlaceSearch?.(place);
     setShowSearchBox(false);
-    setSearchQuery("");
-  };
-
-  const handleSelectRoad = (road) => {
-    setSelectedRoad(road.road_name);
-    if (onRoadSelected) onRoadSelected(road);
-    setRoadDropdown([]);
     setSearchQuery("");
   };
 

@@ -73,26 +73,6 @@ const resolveCityKey = (rawCity) => {
     return raw || "lucknow";
 };
 
-const fetchWfsCount = async (layerName, signal, cqlFilter = null) => {
-    if (!layerName) return 0;
-    const parts = String(layerName).split(":");
-    const workspace = parts.length > 1 ? parts[0] : null;
-    const base = workspace ? `${GEOSERVER_BASE}/${workspace}/wfs` : `${GEOSERVER_BASE}/wfs`;
-    let url = `${base}?service=WFS&version=1.1.0&request=GetFeature&typeName=${encodeURIComponent(
-        layerName
-    )}&resultType=hits`;
-    if (cqlFilter) {
-        url += `&CQL_FILTER=${encodeURIComponent(cqlFilter)}`;
-    }
-    const res = await fetch(url, { signal });
-    if (!res.ok) {
-        throw new Error("WFS count failed");
-    }
-    const text = await res.text();
-    const match = text.match(/numberOfFeatures="(\d+)"/) || text.match(/numberMatched="(\d+)"/);
-    return match ? Number(match[1]) : 0;
-};
-
 const formatCqlValue = (value) => {
     const raw = String(value ?? "").trim();
     if (/^\d+(\.\d+)?$/.test(raw)) {
@@ -114,44 +94,6 @@ const gridStyle = {
   gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
   gap: 12,
   paddingBottom: 12,
-};
-
-const bigCardStyle = {
-  background: "rgba(255, 255, 255, 0.05)",
-  backdropFilter: "blur(6px)",
-  borderRadius: 12,
-  padding: "10px 16px",
-  marginBottom: "10px",
-  display: "flex",
-  justifyContent: "space-between",
-  alignItems: "flex-start",
-  border: "1px solid rgba(255, 255, 255, 0.3)",
-  boxShadow: "0 4px 16px rgba(0,0,0,0.1)",
-};
-
-const bigMetricStyle = {
-  display: "flex",
-  flexDirection: "column",
-  gap: "2px",
-  flex: 1,
-  padding: "0 8px",
-  borderRight: "1px solid rgba(0,0,0,0.1)",
-};
-
-const bigLabelStyle = {
-  fontSize: 12,
-  color: "#000000",
-  fontWeight: 700,
-  opacity: 0.8,
-  textTransform: "uppercase",
-  letterSpacing: "0.5px",
-};
-
-const bigValueStyle = {
-  fontSize: 16,
-  fontWeight: 800,
-  color: "#000000",
-  lineHeight: "1.2",
 };
 
 const cardStyle = {
@@ -310,7 +252,6 @@ const wardDropdownRef = useRef(null);//new
         onFilterChangeRef.current = onFilterChange;
     }, [onFilterChange]);
     const selectedAmenities = layerVisibility?.amenities || {};
-    const cityLayer = cityConfig[cityKey]?.roadLayer || null;
     const amenityTables = useMemo(() => {
         return Object.keys(cityConfig[cityKey]?.amenities || {});
     }, [cityKey]);

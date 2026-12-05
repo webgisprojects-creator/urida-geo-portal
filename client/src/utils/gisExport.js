@@ -58,36 +58,6 @@ const formatVal = (key, val) => {
   return String(val);
 };
 
-/**
- * Clean a row to only the EXPORT_COLUMNS fields.
- */
-const cleanRow = (row) => {
-  const out = {};
-  EXPORT_COLUMNS.forEach(({ key }) => {
-    out[key] = formatVal(key, row[key]);
-  });
-  return out;
-};
-
-/**
- * Clean a row for Excel export — preserves raw numeric values for full precision.
- */
-const cleanRowForExcel = (row) => {
-  const out = {};
-  EXPORT_COLUMNS.forEach(({ key }) => {
-    const val = row[key];
-    if (val === null || val === undefined) {
-      out[key] = "";
-    } else if (NUMERIC_KEYS.includes(key)) {
-      const n = Number(val);
-      out[key] = Number.isFinite(n) ? n : val;
-    } else {
-      out[key] = val;
-    }
-  });
-  return out;
-};
-
 // ─── North arrow SVG (base64) ─────────────────────────────────────────────────
 const NORTH_ARROW_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="48" height="64" viewBox="0 0 48 64">
   <defs>
