@@ -4,6 +4,7 @@ import express from "express";
 import NodeCache from "node-cache";
 import { getRoadTable, getWardTable, citySchemaMap, getAmenityTable, getCityUtmEpsg, getDrainTable } from "./config/cityConfig.js";
 import { verifyToken } from "./middleware/authMiddleware.js";
+import { clampLimit } from "./utils/pageLimit.js";
 import { requireOwnCity } from './middleware/cityScope.js';
 // DSS TABLE reads from the DB — only the GeoJSON/summary handlers are
 // wired to routes. Refresh/counts/health handlers stay unreachable (their
@@ -929,7 +930,8 @@ router.get("/:cityCode/adjacent-roads", async (req, res) => {
         COALESCE(r2.length_km, ST_Length(r2.geom::geography) / 1000.0) AS length_km
       FROM ${table} r1
       JOIN ${table} r2
-        ON ST_DWithin(r1.geom::geography, r2.geom::geography, 15)
+        ON r2.geom && ST_Expand(r1.geom, 0.00025)
+       AND ST_DWithin(r1.geom::geography, r2.geom::geography, 15)
       WHERE r1.road_id = $1
         AND r2.road_id != $2
         ${wardClause}
@@ -1791,7 +1793,7 @@ router.get("/:cityCode/details", async (req, res) => {
     // Pagination logic (limit=0 means unlimited, used for exports)
     const pageNum = parseInt(page) || 1;
     const rawLimit = parseInt(limit);
-    const limitNum = rawLimit === 0 ? 0 : (rawLimit || 1000); // 0 = unlimited, default 1000
+    const limitNum = clampLimit(rawLimit, 1000, 1000, true); // 0 = unlimited (exports), default 1000, max 1000
     const offset = limitNum === 0 ? 0 : (pageNum - 1) * limitNum;
 
     // Resolving the table's real SRID is needed both for returning geometry
@@ -1899,7 +1901,8 @@ router.get("/:cityCode/search", async (req, res) => {
   console.log(`🔍 API CALLED: /${req.params.cityCode}/search (Search Query: ${req.query.q})`);
   try {
     const { cityCode } = req.params;
-    const { q, page = 1, limit = 50, wards } = req.query; // Default to 50 items per page
+    const { q, page = 1, wards } = req.query;
+    const limit = clampLimit(parseInt(req.query.limit, 10), 50, 1000); // default 50, max 1000
 
     const table = getRoadTable(cityCode);
     const offset = (page - 1) * limit;
