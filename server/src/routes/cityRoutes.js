@@ -491,9 +491,13 @@ const fetchAmenityCounts = async (schema, zoneFilter = null, wardFilter = null) 
   }, {});
 };
 
+// ?refresh=1 recomputes all cities, so only admins may force it.
+const canForceRefresh = (req) =>
+  req.query.refresh === '1' && ['admin', 'superadmin'].includes(String(req.user?.role || '').toLowerCase());
+
 router.get('/home/summary', async (req, res) => {
   try {
-    if (homeSummaryCache.payload && Date.now() - homeSummaryCache.ts < HOME_SUMMARY_TTL_MS && req.query.refresh !== '1') {
+    if (homeSummaryCache.payload && Date.now() - homeSummaryCache.ts < HOME_SUMMARY_TTL_MS && !canForceRefresh(req)) {
       return res.json(homeSummaryCache.payload);
     }
     const cityKeys = Object.keys(citySchemaMap);
@@ -734,11 +738,6 @@ router.get('/:city/amenities', async (req, res) => {
     console.error('Amenity counts error:', err);
     res.status(500).json({ error: 'Amenity counts could not be loaded' });
   }
-});
-
-router.get('/test-db', async (req, res) => {
-  const { rows } = await pool.query('SELECT NOW()');
-  res.json(rows);
 });
 
 /** =====================================================================
