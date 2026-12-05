@@ -235,7 +235,8 @@ export default function LoginPage() {
       const safeRedirect =
         redirect &&
         redirect.startsWith("/") &&
-        !redirect.startsWith("//")
+        !redirect.startsWith("//") &&
+        !redirect.includes("\\")
           ? redirect
           : null;
 

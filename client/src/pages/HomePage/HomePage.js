@@ -299,6 +299,15 @@ const cityCardData = { default: [] };
 
 /* ====================== COMPONENT ====================== */
 
+// Escape text from map features before it goes into innerHTML (road names come from the database).
+const escapeHoverText = (value) =>
+  String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
 export default function HomePage() {
   const navigate = useNavigate();
   const mapRef = useRef(null);
@@ -922,7 +931,7 @@ export default function HomePage() {
             const roadName = props.road_name || "Unnamed Road";
             const condition = props.condition || "Unknown Condition";
             if (mapRef.current.roadHoverEl) {
-              mapRef.current.roadHoverEl.innerHTML = `<strong>${roadName}</strong><br/><span style="color:#aaa;">Condition: <span style="color:#fff">${condition}</span></span>`;
+              mapRef.current.roadHoverEl.innerHTML = `<strong>${escapeHoverText(roadName)}</strong><br/><span style="color:#aaa;">Condition: <span style="color:#fff">${escapeHoverText(condition)}</span></span>`;
               mapRef.current.roadHoverEl.style.display = "";
               mapRef.current.roadHoverOverlay.setPosition(evt.coordinate);
             }
@@ -982,7 +991,7 @@ export default function HomePage() {
                       : "Unknown Condition";
 
                     if (mapRef.current.roadHoverEl) {
-                      mapRef.current.roadHoverEl.innerHTML = `<strong>${roadName}</strong><br/><span style="color:#aaa;">Condition: <span style="color:#fff">${condition}</span></span>`;
+                      mapRef.current.roadHoverEl.innerHTML = `<strong>${escapeHoverText(roadName)}</strong><br/><span style="color:#aaa;">Condition: <span style="color:#fff">${escapeHoverText(condition)}</span></span>`;
                       mapRef.current.roadHoverEl.style.display = "";
                       mapRef.current.roadHoverOverlay.setPosition(
                         evt.coordinate,
