@@ -117,12 +117,6 @@ const labelStyle = {
   alignItems: "center",
 };
 
-const valueStyle = {
-  fontSize: 14,
-  fontWeight: 800,
-  color: "#000000",
-};
-
 const listItemStyle = {
   fontSize: 13,
   color: "#000000",
@@ -134,8 +128,6 @@ const listItemStyle = {
   alignItems: "center",
 };
 
-const posStyle = { color: "#000000", fontWeight: 700 };
-const negStyle = { color: "#000000", fontWeight: 700 };
 const cardSecondRowStyle = { ...cardStyle, gridRow: "auto" };
 const scrollListStyle = {
   flex: 1,

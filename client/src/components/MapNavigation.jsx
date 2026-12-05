@@ -185,7 +185,6 @@ const MapNavigation = ({ map, restrictedMode = false, cityBoundaryRingsRef = nul
 
                 // ── Pulsing animation via postrender ──────────────────────
                 // We draw an animated ring on the map canvas every frame.
-                let animFrame;
                 let phase = 0;
 
                 const animatePulse = (event) => {
