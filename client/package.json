@@ -31,7 +31,7 @@
   },
   "devDependencies": {
     "glob": "^10.3.10",
-    "sharp": "^0.33.2"
+    "sharp": "^0.35.6"
   },
   "overrides": {
     "@babel/core": "7.29.7",
