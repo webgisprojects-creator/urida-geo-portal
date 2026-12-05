@@ -3,6 +3,27 @@ import { useNavigate } from "react-router-dom";
 import "./AdminPanel.css";
 import rsacIcon from "../../assets/NN_Logo/rsac (1).png";
 import Footer from "../../components/Footer";
+import AdminModal from "./AdminModal";
+import OverviewSection from "./OverviewSection";
+import SessionsSection from "./SessionsSection";
+import SettingsSection from "./SettingsSection";
+import ActivitySection from "./ActivitySection";
+import { Skeleton, StateBox, StatusChip, fuzzyMatch, isLocked, timeText } from "./adminUi";
+
+const SECTIONS = [
+  ["overview", "Overview"],
+  ["users", "Users"],
+  ["sessions", "Sessions"],
+  ["settings", "Settings"],
+  ["activity", "Activity log"],
+];
+const STATUS_VIEWS = [
+  ["total", "All"],
+  ["active", "Active"],
+  ["inactive", "Disabled"],
+  ["locked", "Locked"],
+  ["reset", "Password reset pending"],
+];
 
 export default function AdminPanel() {
   const navigate = useNavigate();
@@ -48,6 +69,24 @@ export default function AdminPanel() {
     password: "",
   });
   const [selectedStatsView, setSelectedStatsView] = useState("total");
+  const [section, setSection] = useState(() => {
+    const h = window.location.hash.replace("#", "");
+    return SECTIONS.some(([k]) => k === h) ? h : "overview";
+  });
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [query, setQuery] = useState("");
+  const [roleFilter, setRoleFilter] = useState("");
+  const [cityFilter, setCityFilter] = useState("");
+  const [sortKey, setSortKey] = useState("name");
+  const [selected, setSelected] = useState([]);
+  const [drawerKey, setDrawerKey] = useState("");
+  const [bulkAction, setBulkAction] = useState("");
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const goSection = (key, view) => {
+    setSection(key);
+    if (view) setSelectedStatsView(view);
+    window.history.replaceState(window.history.state, "", `#${key}`);
+  };
 
   const clearSession = () => {
     localStorage.removeItem("authToken");
@@ -70,6 +109,7 @@ export default function AdminPanel() {
     const page = pageArg || sessionsPage;
     if (!silent) setLoading(true);
     setError("");
+    setLoadFailed(false);
     try {
       const [usersRes, sessionRes, profileRes] = await Promise.all([
         authFetch("/api/admin/users"),
@@ -105,6 +145,7 @@ export default function AdminPanel() {
         return;
       }
       setError(err?.message || "Failed to load admin data");
+      setLoadFailed(true);
     } finally {
       if (!silent) setLoading(false);
     }
@@ -183,7 +224,8 @@ export default function AdminPanel() {
     const activeUsers = nonDeleted.filter((u) => u?.is_active === true).length;
     const inactiveUsers = nonDeleted.filter((u) => u?.is_active === false).length;
     const resetPending = nonDeleted.filter((u) => u?.must_change_password === true).length;
-    return { totalUsers, activeUsers, inactiveUsers, resetPending };
+    const lockedUsers = nonDeleted.filter(isLocked).length;
+    return { totalUsers, activeUsers, inactiveUsers, resetPending, lockedUsers };
   }, [users]);
 
   const getDisplayName = (u, idx = 0) =>
@@ -194,37 +236,38 @@ export default function AdminPanel() {
       getDisplayName(a).localeCompare(getDisplayName(b), undefined, { sensitivity: "base" })
     );
 
+  const roleOptions = useMemo(
+    () => [...new Set(users.filter((u) => !u?.deleted_at).map((u) => String(u.role || "")).filter(Boolean))].sort(),
+    [users]
+  );
+  const cityOptions = useMemo(
+    () => [...new Set(users.filter((u) => !u?.deleted_at).map((u) => String(u.city || "")).filter(Boolean))].sort(),
+    [users]
+  );
+
   const statsViewUsers = useMemo(() => {
-    const nonDeletedUsers = users.filter((u) => !u?.deleted_at);
-    if (!selectedStatsView) {
-      return [];
+    const live = users.filter((u) => !u?.deleted_at);
+    const byStatus = {
+      active: (u) => u?.is_active === true,
+      inactive: (u) => u?.is_active === false,
+      locked: isLocked,
+      reset: (u) => u?.must_change_password === true,
+    }[selectedStatsView];
+    let list = live
+      .filter((u) => !byStatus || byStatus(u))
+      .filter((u) => !roleFilter || String(u.role) === roleFilter)
+      .filter((u) => !cityFilter || String(u.city) === cityFilter)
+      .filter((u) => fuzzyMatch(query, `${u.username || u.user_name || ""} ${u.email || ""} ${u.role || ""} ${u.city || ""}`));
+    if (sortKey === "recent") {
+      list = [...list].sort((a, b) => new Date(b.last_login || 0) - new Date(a.last_login || 0));
+    } else if (sortKey === "role" || sortKey === "city") {
+      list = sortUsersByName(list).sort((a, b) => String(a[sortKey] || "").localeCompare(String(b[sortKey] || "")));
+    } else {
+      list = sortUsersByName(list);
     }
-    if (selectedStatsView === "active") {
-      return sortUsersByName(nonDeletedUsers.filter((u) => u?.is_active === true));
-    }
-    if (selectedStatsView === "inactive") {
-      return sortUsersByName(nonDeletedUsers.filter((u) => u?.is_active === false));
-    }
-    if (selectedStatsView === "reset") {
-      return sortUsersByName(nonDeletedUsers.filter((u) => u?.must_change_password === true));
-    }
-    return sortUsersByName(nonDeletedUsers);
-  }, [users, selectedStatsView]);
-
-  const statsViewTitle = useMemo(() => {
-    if (!selectedStatsView) return "Select a tab to view users";
-    if (selectedStatsView === "active") return "Active Users";
-    if (selectedStatsView === "inactive") return "Inactive Users";
-    if (selectedStatsView === "reset") return "Password Reset Pending Users";
-    return "Total Users";
-  }, [selectedStatsView]);
-
-  const formatDate = (value) => {
-    if (!value) return "-";
-    const d = new Date(value);
-    if (Number.isNaN(d.getTime())) return "-";
-    return d.toLocaleString();
-  };
+    return list;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [users, selectedStatsView, roleFilter, cityFilter, query, sortKey]);
 
   // Reduces a raw User-Agent string to a short, human-scannable device
   // label instead of dumping the entire UA string into the session list —
@@ -596,31 +639,109 @@ export default function AdminPanel() {
     }
   };
 
-  // Escape closes whichever dialog is open.
-  useEffect(() => {
-    if (!(createModalOpen || roleModalOpen || resetModalOpen || tempPasswordModalOpen)) return undefined;
-    const onKey = (e) => {
-      if (e.key !== "Escape") return;
-      setCreateModalOpen(false);
-      setRoleModalOpen(false);
-      setResetModalOpen(false);
-      setTempPasswordModalOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [createModalOpen, roleModalOpen, resetModalOpen, tempPasswordModalOpen]);
+  const handleUnlock = async (u) => {
+    const key = getUserKey(u);
+    if (!key) return;
+    await runAction(`unlock-${key}`, async () => {
+      const res = await authFetch(`/api/admin/users/${encodeURIComponent(key)}/unlock`, { method: "PATCH" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401) throw new Error("Unauthorized");
+        throw new Error(data?.error || "Failed to unlock user");
+      }
+    });
+  };
 
-  const renderUsersTable = (list, options = {}) => {
-    const { isDeletedPartition = false } = options;
-    return (
-    <table>
+  const signOutUser = async (key) => {
+    const res = await authFetch(`/api/admin/users/${encodeURIComponent(key)}/sign-out`, { method: "POST" });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) throw new Error("Unauthorized");
+      if (res.status === 404) throw new Error("Sign out of all sessions is not available on this server yet");
+      throw new Error(data?.error || "Failed to sign the user out");
+    }
+  };
+
+  const handleSignOutUser = async (u) => {
+    const key = getUserKey(u);
+    if (!key) return;
+    if (!window.confirm(`Sign ${getDisplayName(u)} out of every session?`)) return;
+    await runAction(`signout-${key}`, () => signOutUser(key));
+  };
+
+  // Bulk actions skip your own account so you cannot lock yourself out.
+  const visibleKeys = statsViewUsers.map(getUserKey);
+  const selectedKeys = selected.filter((k) => visibleKeys.includes(k));
+  const selectedUsers = statsViewUsers.filter((u) => selectedKeys.includes(getUserKey(u)) && !isSelfRow(u));
+  const toggleSelected = (key) =>
+    setSelected((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+  const allSelected = visibleKeys.length > 0 && visibleKeys.every((k) => selectedKeys.includes(k));
+
+  const runBulk = async () => {
+    setBulkBusy(true);
+    const result = await runAction("bulk", async () => {
+      for (const u of selectedUsers) {
+        const key = getUserKey(u);
+        if (bulkAction === "signout") {
+          await signOutUser(key);
+        } else {
+          const res = await authFetch(`/api/admin/users/${encodeURIComponent(key)}/status`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ is_active: bulkAction === "enable" }),
+          });
+          if (!res.ok) {
+            if (res.status === 401) throw new Error("Unauthorized");
+            throw new Error(`Stopped at ${getDisplayName(u)}. Users before it were changed.`);
+          }
+        }
+      }
+    });
+    setBulkBusy(false);
+    if (result) {
+      setBulkAction("");
+      setSelected([]);
+    }
+  };
+  const BULK_TEXT = {
+    disable: ["Disable", "They will not be able to sign in until you enable them again."],
+    enable: ["Enable", "They will be able to sign in again."],
+    signout: ["Sign out", "They will be signed out of every session now."],
+  };
+
+  const drawerUser = users.find((u) => getUserKey(u) === drawerKey);
+
+  const userChips = (u, isDeleted) => (
+    <>
+      {isDeleted ? (
+        <StatusChip tone="muted">Deleted</StatusChip>
+      ) : u.is_active ? (
+        <StatusChip tone="good">Active</StatusChip>
+      ) : (
+        <StatusChip tone="bad">Disabled</StatusChip>
+      )}
+      {!isDeleted && isLocked(u) && <StatusChip tone="warn">Locked</StatusChip>}
+      {!isDeleted && u.must_change_password && <StatusChip tone="info">Reset pending</StatusChip>}
+    </>
+  );
+
+  const renderUsersTable = (list) => (
+    <table className="stack-table users-table">
       <thead>
         <tr>
-          <th>S.No.</th>
+          <th className="col-check">
+            <input
+              type="checkbox"
+              aria-label="Select all users in this list"
+              checked={allSelected}
+              onChange={() => setSelected(allSelected ? [] : visibleKeys)}
+            />
+          </th>
           <th>Name</th>
           <th>Role</th>
           <th>City</th>
           <th>Status</th>
+          <th>Last sign-in</th>
           <th>Actions</th>
         </tr>
       </thead>
@@ -628,92 +749,203 @@ export default function AdminPanel() {
         {list.map((u, idx) => {
           const key = getUserKey(u) || `row-${idx}`;
           const statusBusy = !!actionLoading[`status-${key}`];
-          const roleBusy = !!actionLoading[`role-${key}`];
-          const passBusy = !!actionLoading[`pass-${key}`];
-          const tempPassBusy = !!actionLoading[`temp-pass-${key}`];
-          const deleteBusy = !!actionLoading[`delete-${key}`];
-          const isInactive = !u.is_active;
           const isSelf = isSelfRow(u);
-          const isDeleted = isDeletedPartition || !!u?.deleted_at;
+          const isDeleted = !!u?.deleted_at;
           return (
-            <tr key={key}>
-              <td>{idx + 1}</td>
-              <td>
-                {getDisplayName(u, idx)}
-                <div className="muted">
-                  {u.email || "-"}
-                  {isDeleted && u?.deleted_at ? ` | deleted: ${formatDate(u.deleted_at)}` : ""}
-                </div>
+            <tr key={key} className={selectedKeys.includes(key) ? "row-selected" : ""}>
+              <td className="col-check" data-label="Select">
+                <input
+                  type="checkbox"
+                  aria-label={`Select ${getDisplayName(u, idx)}`}
+                  checked={selectedKeys.includes(key)}
+                  onChange={() => toggleSelected(key)}
+                />
               </td>
-              <td>{u.role || "-"}</td>
-              <td>{u.city || "-"}</td>
-              <td>
-                <span className={`badge ${isDeleted ? "deleted" : u.is_active ? "active" : "inactive"}`}>
-                  {isDeleted ? "deleted" : u.is_active ? "active" : "inactive"}
-                </span>
+              <td data-label="Name" className="cell-name">
+                <strong>{getDisplayName(u, idx)}</strong>
+                <div className="muted">{u.email || "-"}</div>
               </td>
-              <td className="actions">
-                <button
-                  type="button"
-                  disabled={isDeleted || u.is_active || statusBusy}
-                  onClick={() => handleSetActive(u, true)}
-                >
-                  Activate
-                </button>
-                <button
-                  type="button"
-                  disabled={isDeleted || !u.is_active || statusBusy || isSelf}
-                  onClick={() => handleSetActive(u, false)}
-                  title={isSelf ? "You cannot deactivate your own account" : ""}
-                >
-                  Deactivate
-                </button>
-                <button
-                  type="button"
-                  disabled={isDeleted || isInactive || roleBusy || statusBusy || isSelf}
-                  onClick={() => handleRoleUpdate(u)}
-                  title={isSelf ? "You cannot change your own role" : ""}
-                >
-                  Permissions
-                </button>
-                <button
-                  type="button"
-                  disabled={isDeleted || isInactive || passBusy || statusBusy}
-                  onClick={() => handleResetPassword(u)}
-                >
-                  Reset Password
-                </button>
-                <button
-                  type="button"
-                  disabled={isDeleted || isInactive || tempPassBusy || statusBusy || isSelf}
-                  onClick={() => handleGenerateTempPassword(u)}
-                  title={isSelf ? "Not available on your own account. Use Reset Password." : ""}
-                >
-                  {tempPassBusy ? "Generating..." : "Temp Password"}
-                </button>
-                <button
-                  className="danger"
-                  type="button"
-                  disabled={isDeleted || isInactive || deleteBusy || statusBusy || isSelf}
-                  onClick={() => handleDeleteUser(u)}
-                  title={isSelf ? "You cannot delete your own account" : ""}
-                >
-                  Delete
+              <td data-label="Role">{u.role || "-"}</td>
+              <td data-label="City">{u.city || "-"}</td>
+              <td data-label="Status"><div className="cell-chips">{userChips(u, isDeleted)}</div></td>
+              <td data-label="Last sign-in" className="muted">{timeText(u.last_login)}</td>
+              <td data-label="Actions" className="actions">
+                {u.is_active ? (
+                  <button
+                    type="button"
+                    disabled={isDeleted || statusBusy || isSelf}
+                    onClick={() => handleSetActive(u, false)}
+                    title={isSelf ? "You cannot deactivate your own account" : ""}
+                  >
+                    Deactivate
+                  </button>
+                ) : (
+                  <button type="button" disabled={isDeleted || statusBusy} onClick={() => handleSetActive(u, true)}>
+                    Activate
+                  </button>
+                )}
+                <button type="button" onClick={() => setDrawerKey(key)} aria-label={`Details for ${getDisplayName(u, idx)}`}>
+                  Details
                 </button>
               </td>
             </tr>
           );
         })}
-        {!loading && list.length === 0 && (
-          <tr>
-            <td colSpan="6" className="muted">
-              No users found
-            </td>
-          </tr>
-        )}
       </tbody>
     </table>
+  );
+
+  const renderUsers = () => {
+    const filtersOn = query || roleFilter || cityFilter || selectedStatsView !== "total";
+    return (
+      <section className="panel">
+        <h2>Users {loading && <span className="muted">(Loading...)</span>}</h2>
+        <div className="toolbar">
+          <label className="field grow">
+            Search
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Name, username, e-mail, role or city"
+            />
+          </label>
+          <label className="field">
+            Sort by
+            <select value={sortKey} onChange={(e) => setSortKey(e.target.value)}>
+              <option value="name">Name</option>
+              <option value="role">Role</option>
+              <option value="city">City</option>
+              <option value="recent">Last sign-in</option>
+            </select>
+          </label>
+        </div>
+        <div className="chip-filters" role="group" aria-label="Filter by status">
+          {STATUS_VIEWS.map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              className="filter-chip"
+              aria-pressed={selectedStatsView === k}
+              onClick={() => setSelectedStatsView(k)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="toolbar">
+          <label className="field">
+            Role
+            <select value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}>
+              <option value="">All roles</option>
+              {roleOptions.map((r) => <option key={r} value={r}>{r}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            City
+            <select value={cityFilter} onChange={(e) => setCityFilter(e.target.value)}>
+              <option value="">All cities</option>
+              {cityOptions.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </label>
+          {filtersOn && (
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={() => {
+                setQuery("");
+                setRoleFilter("");
+                setCityFilter("");
+                setSelectedStatsView("total");
+              }}
+            >
+              Clear filters
+            </button>
+          )}
+        </div>
+        <div className="user-partition-heading" aria-live="polite">{loading || loadFailed ? "" : `${statsViewUsers.length} users shown`}</div>
+        {selectedUsers.length > 0 && (
+          <div className="bulk-bar" role="region" aria-label="Actions for selected users">
+            <strong>{selectedUsers.length} selected</strong>
+            <button type="button" onClick={() => setBulkAction("enable")}>Enable</button>
+            <button type="button" onClick={() => setBulkAction("disable")}>Disable</button>
+            <button type="button" onClick={() => setBulkAction("signout")}>Force sign-out</button>
+            <button type="button" className="link-btn" onClick={() => setSelected([])}>Clear selection</button>
+          </div>
+        )}
+        {loading && users.length === 0 && <Skeleton rows={6} label="Loading users..." />}
+        {!loading && loadFailed && users.length === 0 && (
+          <StateBox tone="error" title="Could not load the user list" onRetry={() => loadData()}>
+            Check your connection and try again. Nothing was changed.
+          </StateBox>
+        )}
+        {!loading && !loadFailed && statsViewUsers.length === 0 && (
+          <StateBox title={users.length === 0 ? "No users found" : "No users match"}>
+            {users.length === 0 ? "Users you create will appear here." : "Try a different word or clear the filters."}
+          </StateBox>
+        )}
+        {statsViewUsers.length > 0 && <div className="table-scroll tall">{renderUsersTable(statsViewUsers)}</div>}
+      </section>
     );
+  };
+
+  const renderDrawer = () => {
+    const u = drawerUser;
+    if (!u) return null;
+    const key = getUserKey(u);
+    const isSelf = isSelfRow(u);
+    const isDeleted = !!u.deleted_at;
+    const off = isDeleted || !u.is_active;
+    const busy = (k) => !!actionLoading[`${k}-${key}`];
+    return (
+      <AdminModal title={getDisplayName(u)} variant="drawer" onClose={() => setDrawerKey("")}>
+        <div className="drawer-body">
+          <div className="cell-chips">{userChips(u, isDeleted)}</div>
+          <dl className="detail-list">
+            <dt>E-mail</dt><dd>{u.email || "-"}</dd>
+            <dt>Role</dt><dd>{u.role || "-"}</dd>
+            <dt>City</dt><dd>{u.city || "-"}</dd>
+            <dt>Last sign-in</dt><dd>{timeText(u.last_login)}</dd>
+            <dt>Created</dt><dd>{timeText(u.created_at)}</dd>
+            {isLocked(u) && (<><dt>Locked until</dt><dd>{timeText(u.lock_until)}</dd></>)}
+          </dl>
+          <h3>Account</h3>
+          <div className="actions">
+            {u.is_active ? (
+              <button type="button" disabled={isDeleted || busy("status") || isSelf} onClick={() => handleSetActive(u, false)}
+                title={isSelf ? "You cannot deactivate your own account" : ""}>Deactivate</button>
+            ) : (
+              <button type="button" disabled={isDeleted || busy("status")} onClick={() => handleSetActive(u, true)}>Activate</button>
+            )}
+            {isLocked(u) && (
+              <button type="button" disabled={busy("unlock")} onClick={() => handleUnlock(u)}>Unlock</button>
+            )}
+            <button type="button" disabled={off || busy("role") || isSelf} onClick={() => handleRoleUpdate(u)}
+              title={isSelf ? "You cannot change your own role" : ""}>Permissions</button>
+            <button type="button" disabled={off || busy("signout") || isSelf} onClick={() => handleSignOutUser(u)}>Sign out everywhere</button>
+          </div>
+          <h3>Password</h3>
+          <div className="actions">
+            <button type="button" disabled={off || busy("pass")} onClick={() => handleResetPassword(u)}>Reset Password</button>
+            <button type="button" disabled={off || busy("temp-pass") || isSelf} onClick={() => handleGenerateTempPassword(u)}
+              title={isSelf ? "Not available on your own account. Use Reset Password." : ""}>
+              {busy("temp-pass") ? "Generating..." : "Temp Password"}
+            </button>
+          </div>
+          <h3>Danger</h3>
+          <div className="actions">
+            <button type="button" className="danger" disabled={off || busy("delete") || isSelf} onClick={() => handleDeleteUser(u)}
+              title={isSelf ? "You cannot delete your own account" : ""}>Delete user</button>
+          </div>
+        </div>
+      </AdminModal>
+    );
+  };
+
+  const sessionProps = {
+    summary: sessionSummary, rows: recentSessions, loading, loadFailed, onRetry: () => loadData(),
+    formatDeviceLabel, page: sessionsPage, totalPages: sessionsTotalPages, setPage: setSessionsPage,
+    busy: sessionActionLoading, onRevoke: handleRevokeSession, onClearInactive: handleClearInactiveSessions,
   };
 
   return (
@@ -721,334 +953,146 @@ export default function AdminPanel() {
       <header className="admin-header">
         <div className="admin-header-title">
           <img src={rsacIcon} alt="RSAC" className="admin-header-logo" />
-          <h2>RSAC Admin Control Panel</h2>
+          <h1>RSAC Admin Control Panel</h1>
         </div>
         <div className="admin-header-actions">
-          <button className="secondary-btn" type="button" onClick={() => navigate("/home")}>
-            Home
-          </button>
-          <button className="secondary-btn" type="button" onClick={handleLogout}>
-            Logout
-          </button>
-          <button
-            className="primary-btn"
-            type="button"
-            onClick={openCreateUserModal}
-            disabled={!!actionLoading["create-user"]}
-          >
+          <button className="secondary-btn" type="button" onClick={() => navigate("/home")}>Home</button>
+          <button className="secondary-btn" type="button" onClick={handleLogout}>Logout</button>
+          <button className="primary-btn" type="button" onClick={openCreateUserModal} disabled={!!actionLoading["create-user"]}>
             {actionLoading["create-user"] ? "Creating..." : "+ Create User"}
           </button>
         </div>
       </header>
-
-      <section className="main-grid">
-        <div className="panel">
-          <h3>User Management {loading ? "(Loading...)" : ""}</h3>
-          <div className="user-partition-heading">
-            {selectedStatsView ? `${statsViewTitle} (${statsViewUsers.length})` : statsViewTitle}
-          </div>
-          {!selectedStatsView ? (
-            <div className="muted">Click a top tab/card to view related users.</div>
-          ) : (
-            <div className="user-table-scroll">
-              {renderUsersTable(statsViewUsers)}
+      <div className="admin-shell">
+        <nav className="admin-nav" aria-label="Admin sections">
+          {SECTIONS.map(([k, label]) => (
+            <button key={k} type="button" aria-current={section === k ? "page" : undefined} onClick={() => goSection(k)}>
+              {label}
+            </button>
+          ))}
+        </nav>
+        <main className="admin-main">
+          {error && (
+            <div className="admin-error" role="alert">
+              <span>{error}</span>
+              {loadFailed && (
+                <button type="button" className="secondary-btn" onClick={() => loadData()}>Try again</button>
+              )}
             </div>
           )}
-        </div>
+          {section === "overview" && (
+            <OverviewSection stats={stats} sessionSummary={sessionSummary} loading={loading || loadFailed} onGo={goSection} />
+          )}
+          {section === "users" && renderUsers()}
+          {section === "sessions" && <SessionsSection {...sessionProps} />}
+          {section === "settings" && <SettingsSection />}
+          {section === "activity" && <ActivitySection />}
+        </main>
+      </div>
 
-        <div className="panel session-overview-panel">
-          <h3>Session Overview (active_tokens)</h3>
-          <div className="perm-box">
-            <p>
-              <strong>Total Sessions:</strong> {sessionSummary?.total_sessions || 0}
-            </p>
-            <p>
-              <strong>Active Sessions:</strong> {sessionSummary?.active_sessions || 0}
-            </p>
-            <p>
-              <strong>Inactive Sessions:</strong> {sessionSummary?.inactive_sessions || 0}
-            </p>
+      {drawerUser && renderDrawer()}
+
+      {bulkAction && (
+        <AdminModal title={`${BULK_TEXT[bulkAction][0]} ${selectedUsers.length} users?`} onClose={() => setBulkAction("")}>
+          <div className="admin-form admin-form-single">
+            <p className="modal-text">{BULK_TEXT[bulkAction][1]} Your own account is never included.</p>
+            <ul className="name-list">
+              {selectedUsers.slice(0, 8).map((u) => <li key={getUserKey(u)}>{getDisplayName(u)}</li>)}
+              {selectedUsers.length > 8 && <li>and {selectedUsers.length - 8} more</li>}
+            </ul>
+            <div className="admin-form-actions">
+              <button type="button" className="secondary-btn" onClick={() => setBulkAction("")}>Cancel</button>
+              <button type="button" className="primary-btn" disabled={bulkBusy} onClick={runBulk}>
+                {bulkBusy ? "Working..." : BULK_TEXT[bulkAction][0]}
+              </button>
+            </div>
           </div>
-        </div>
-      </section>
+        </AdminModal>
+      )}
 
-      <section className="stats-grid">
-        <button
-          type="button"
-          className={`card stat-card ${selectedStatsView === "total" ? "active" : ""}`}
-          onClick={() => setSelectedStatsView("total")}
-        >
-          <h4>Total Users</h4>
-          <p>{stats.totalUsers}</p>
-        </button>
-        <button
-          type="button"
-          className={`card stat-card ${selectedStatsView === "active" ? "active" : ""}`}
-          onClick={() => setSelectedStatsView("active")}
-        >
-          <h4>Active Users</h4>
-          <p className="ok">{stats.activeUsers}</p>
-        </button>
-        <button
-          type="button"
-          className={`card stat-card ${selectedStatsView === "inactive" ? "active" : ""}`}
-          onClick={() => setSelectedStatsView("inactive")}
-        >
-          <h4>Inactive Users</h4>
-          <p className="bad">{stats.inactiveUsers}</p>
-        </button>
-        <button
-          type="button"
-          className={`card stat-card ${selectedStatsView === "reset" ? "active" : ""}`}
-          onClick={() => setSelectedStatsView("reset")}
-        >
-          <h4>Password Reset Pending</h4>
-          <p>{stats.resetPending}</p>
-        </button>
-      </section>
-      {error && <div className="admin-error" role="alert">{error}</div>}
-
-      <section className="panel recent-session-panel">
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
-          <h3 style={{ margin: 0 }}>Recent Session Activity</h3>
-          <button
-            type="button"
-            className="danger"
-            disabled={!!sessionActionLoading.__clearAll}
-            onClick={handleClearInactiveSessions}
-            title="Permanently deletes every non-active session record (logged out, expired, revoked). Active sessions are never touched."
-          >
-            {sessionActionLoading.__clearAll ? "Clearing..." : "Clear Inactive History"}
-          </button>
-        </div>
-        {/* Same scroll container the users table uses (min(320px, 40vh) —
-            see AdminPanel.css) so this scrolls internally instead of
-            pushing the rest of the panel/page past the viewport, paired
-            with server-side pagination (15/page) rather than loading
-            everything at once. */}
-        <div className="user-table-scroll" style={{ height: "min(320px, 40vh)", maxHeight: "min(320px, 40vh)" }}>
-          <table>
-            <thead>
-              <tr>
-                <th>User</th>
-                <th>Status</th>
-                <th>Last Active</th>
-                <th>Device</th>
-                <th>IP</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {recentSessions.map((row) => (
-                <tr key={row.token_hash}>
-                  <td>{row.username || "Unknown user"}</td>
-                  <td>
-                    <span className={`badge ${row.status === "active" ? "active" : "inactive"}`}>
-                      {row.status || "-"}
-                    </span>
-                  </td>
-                  <td>{formatDate(row.last_activity_time)}</td>
-                  <td className="muted">{formatDeviceLabel(row.user_agent)}</td>
-                  <td className="muted">{row.ip_address || "-"}</td>
-                  <td className="actions">
-                    {row.status === "active" && (
-                      <button
-                        type="button"
-                        className="danger"
-                        disabled={!!sessionActionLoading[row.token_hash]}
-                        onClick={() => handleRevokeSession(row.token_hash)}
-                        title="Sign this specific session out"
-                      >
-                        {sessionActionLoading[row.token_hash] ? "..." : "Sign Out"}
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-              {!loading && recentSessions.length === 0 && (
-                <tr>
-                  <td colSpan="6" className="muted">No recent sessions found</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-        {sessionsTotalPages > 1 && (
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 10, marginTop: 8 }}>
-            <button
-              type="button"
-              disabled={sessionsPage <= 1}
-              onClick={() => setSessionsPage((p) => Math.max(1, p - 1))}
-            >
-              Prev
-            </button>
-            <span style={{ fontSize: 13, color: "#475569" }}>
-              Page {sessionsPage} of {sessionsTotalPages}
-            </span>
-            <button
-              type="button"
-              disabled={sessionsPage >= sessionsTotalPages}
-              onClick={() => setSessionsPage((p) => Math.min(sessionsTotalPages, p + 1))}
-            >
-              Next
-            </button>
-          </div>
-        )}
-      </section>
       {createModalOpen && (
-        <div className="admin-modal-overlay" onClick={() => setCreateModalOpen(false)}>
-          <div className="admin-modal" role="dialog" aria-modal="true" aria-label="Create User" onClick={(e) => e.stopPropagation()}>
-            <div className="admin-modal-header">
-              <h3>Create User</h3>
-              <button
-                type="button"
-                className="admin-modal-close"
-                aria-label="Close dialog"
-                onClick={() => setCreateModalOpen(false)}
-              >
-                ×
+        <AdminModal title="Create User" onClose={() => setCreateModalOpen(false)}>
+          <form className="admin-form" onSubmit={handleCreateSubmit}>
+            <label>
+              Username
+              <input name="username" value={createForm.username} onChange={handleCreateInputChange} placeholder="Enter username" required />
+            </label>
+            <label>
+              Email
+              <input name="email" type="email" value={createForm.email} onChange={handleCreateInputChange} placeholder="Enter email" />
+            </label>
+            <label>
+              Password
+              <input name="password" type="password" value={createForm.password} onChange={handleCreateInputChange}
+                placeholder="Temporary password" minLength={6} autoComplete="new-password" required />
+            </label>
+            <label>
+              Role
+              <select name="role" value={createForm.role} onChange={handleCreateInputChange}>
+                <option value="user">user</option>
+                <option value="admin">admin</option>
+                <option value="viewer">viewer</option>
+                <option value="manager">manager</option>
+              </select>
+            </label>
+            <label>
+              City
+              <input name="city" value={createForm.city} onChange={handleCreateInputChange} placeholder="Enter city" />
+            </label>
+            {createFormError && <div className="admin-form-error" role="alert">{createFormError}</div>}
+            <div className="admin-form-actions">
+              <button type="button" className="secondary-btn" onClick={() => setCreateModalOpen(false)}>Cancel</button>
+              <button type="submit" className="primary-btn" disabled={!!actionLoading["create-user"]}>
+                {actionLoading["create-user"] ? "Creating..." : "Create User"}
               </button>
             </div>
-            <form className="admin-form" onSubmit={handleCreateSubmit}>
-              <label>
-                Username
-                <input
-                  name="username"
-                  value={createForm.username}
-                  onChange={handleCreateInputChange}
-                  placeholder="Enter username"
-                  required
-                />
-              </label>
-              <label>
-                Email
-                <input
-                  name="email"
-                  type="email"
-                  value={createForm.email}
-                  onChange={handleCreateInputChange}
-                  placeholder="Enter email"
-                />
-              </label>
-              <label>
-                Password
-                <input
-                  name="password"
-                  type="password"
-                  value={createForm.password}
-                  onChange={handleCreateInputChange}
-                  placeholder="Temporary password"
-                  minLength={6}
-                  required
-                />
-              </label>
-              <label>
-                Role
-                <select name="role" value={createForm.role} onChange={handleCreateInputChange}>
-                  <option value="user">user</option>
-                  <option value="admin">admin</option>
-                  <option value="viewer">viewer</option>
-                  <option value="manager">manager</option>
-                </select>
-              </label>
-              <label>
-                City
-                <input
-                  name="city"
-                  value={createForm.city}
-                  onChange={handleCreateInputChange}
-                  placeholder="Enter city"
-                />
-              </label>
-              {createFormError && <div className="admin-form-error" role="alert">{createFormError}</div>}
-              <div className="admin-form-actions">
-                <button type="button" className="secondary-btn" onClick={() => setCreateModalOpen(false)}>
-                  Cancel
-                </button>
-                <button type="submit" className="primary-btn" disabled={!!actionLoading["create-user"]}>
-                  {actionLoading["create-user"] ? "Creating..." : "Create User"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+          </form>
+        </AdminModal>
       )}
+
       {roleModalOpen && (
-        <div className="admin-modal-overlay" onClick={() => setRoleModalOpen(false)}>
-          <div className="admin-modal" role="dialog" aria-modal="true" aria-label="Update Permissions / Role" onClick={(e) => e.stopPropagation()}>
-            <div className="admin-modal-header">
-              <h3>Update Permissions / Role</h3>
-              <button
-                type="button"
-                className="admin-modal-close"
-                aria-label="Close dialog"
-                onClick={() => setRoleModalOpen(false)}
-              >
-                ×
+        <AdminModal title="Update Permissions / Role" onClose={() => setRoleModalOpen(false)}>
+          <form className="admin-form admin-form-single" onSubmit={submitRoleUpdate}>
+            <label>
+              User
+              <input value={roleForm.username} readOnly />
+            </label>
+            <label>
+              Role / Permission Group
+              <select value={roleForm.role} onChange={(e) => setRoleForm((prev) => ({ ...prev, role: e.target.value }))}>
+                <option value="user">user</option>
+                <option value="admin">admin</option>
+                <option value="viewer">viewer</option>
+                <option value="manager">manager</option>
+              </select>
+            </label>
+            {roleFormError && <div className="admin-form-error" role="alert">{roleFormError}</div>}
+            <div className="admin-form-actions">
+              <button type="button" className="secondary-btn" onClick={() => setRoleModalOpen(false)}>Cancel</button>
+              <button type="submit" className="primary-btn" disabled={!!actionLoading[`role-${roleForm.userKey}`]}>
+                {actionLoading[`role-${roleForm.userKey}`] ? "Updating..." : "Update"}
               </button>
             </div>
-            <form className="admin-form admin-form-single" onSubmit={submitRoleUpdate}>
-              <label>
-                User
-                <input value={roleForm.username} readOnly />
-              </label>
-              <label>
-                Role / Permission Group
-                <select
-                  value={roleForm.role}
-                  onChange={(e) => setRoleForm((prev) => ({ ...prev, role: e.target.value }))}
-                >
-                  <option value="user">user</option>
-                  <option value="admin">admin</option>
-                  <option value="viewer">viewer</option>
-                  <option value="manager">manager</option>
-                </select>
-              </label>
-              {roleFormError && <div className="admin-form-error" role="alert">{roleFormError}</div>}
-              <div className="admin-form-actions">
-                <button type="button" className="secondary-btn" onClick={() => setRoleModalOpen(false)}>
-                  Cancel
-                </button>
-                <button type="submit" className="primary-btn" disabled={!!actionLoading[`role-${roleForm.userKey}`]}>
-                  {actionLoading[`role-${roleForm.userKey}`] ? "Updating..." : "Update"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+          </form>
+        </AdminModal>
       )}
+
       {resetModalOpen && (
-        <div className="admin-modal-overlay" onClick={() => setResetModalOpen(false)}>
-          <div className="admin-modal" role="dialog" aria-modal="true" aria-label="Reset Password" onClick={(e) => e.stopPropagation()}>
-            <div className="admin-modal-header">
-              <h3>Reset Password</h3>
-              <button
-                type="button"
-                className="admin-modal-close"
-                aria-label="Close dialog"
-                onClick={() => setResetModalOpen(false)}
-              >
-                ×
-              </button>
-            </div>
-            {resetSuccessUsername ? (
-              <div className="admin-form admin-form-single">
-                <div className="admin-form-success" role="status">
-                  Password reset for <strong>{resetSuccessUsername}</strong>.
-                  <br />
-                  They must sign in with this new password — the portal will
-                  immediately require them to set a password of their own
-                  choosing before they can reach their dashboard. Share the
-                  new password with them through a secure channel; it isn't
-                  saved anywhere for you to look up again.
-                </div>
-                <div className="admin-form-actions">
-                  <button type="button" className="primary-btn" onClick={() => setResetModalOpen(false)}>
-                    Done
-                  </button>
-                </div>
+        <AdminModal title="Reset Password" onClose={() => setResetModalOpen(false)} focusKey={resetSuccessUsername}>
+          {resetSuccessUsername ? (
+            <div className="admin-form admin-form-single">
+              <div className="admin-form-success" role="status">
+                Password reset for <strong>{resetSuccessUsername}</strong>.
+                <br />
+                They must sign in with this new password — the portal will immediately require them to set a
+                password of their own choosing before they can reach their dashboard. Share the new password
+                with them through a secure channel; it isn't saved anywhere for you to look up again.
               </div>
-            ) : (
+              <div className="admin-form-actions">
+                <button type="button" className="primary-btn" onClick={() => setResetModalOpen(false)}>Done</button>
+              </div>
+            </div>
+          ) : (
             <form className="admin-form admin-form-single" onSubmit={submitResetPassword}>
               <label>
                 User
@@ -1056,86 +1100,54 @@ export default function AdminPanel() {
               </label>
               <label>
                 New Password
-                <input
-                  type="password"
-                  minLength={6}
-                  value={resetForm.password}
+                <input type="password" minLength={6} value={resetForm.password}
                   onChange={(e) => setResetForm((prev) => ({ ...prev, password: e.target.value }))}
-                  placeholder="Enter new password"
-                  autoComplete="new-password"
-                  required
-                />
+                  placeholder="Enter new password" autoComplete="new-password" required />
               </label>
               <label>
                 Confirm New Password
-                <input
-                  type="password"
-                  minLength={6}
-                  value={resetForm.confirm}
+                <input type="password" minLength={6} value={resetForm.confirm}
                   onChange={(e) => setResetForm((prev) => ({ ...prev, confirm: e.target.value }))}
-                  placeholder="Type the new password again"
-                  autoComplete="new-password"
-                  required
-                />
+                  placeholder="Type the new password again" autoComplete="new-password" required />
               </label>
               {resetFormError && <div className="admin-form-error" role="alert">{resetFormError}</div>}
               <div className="admin-form-actions">
-                <button type="button" className="secondary-btn" onClick={() => setResetModalOpen(false)}>
-                  Cancel
-                </button>
+                <button type="button" className="secondary-btn" onClick={() => setResetModalOpen(false)}>Cancel</button>
                 <button type="submit" className="primary-btn" disabled={!!actionLoading[`pass-${resetForm.userKey}`]}>
                   {actionLoading[`pass-${resetForm.userKey}`] ? "Resetting..." : "Reset Password"}
                 </button>
               </div>
             </form>
-            )}
-          </div>
-        </div>
+          )}
+        </AdminModal>
       )}
+
       {tempPasswordModalOpen && (
-        <div className="admin-modal-overlay">
-          <div className="admin-modal" role="dialog" aria-modal="true" aria-label="Temporary Password" onClick={(e) => e.stopPropagation()}>
-            <div className="admin-modal-header">
-              <h3>Temporary Password</h3>
-              <button
-                type="button"
-                className="admin-modal-close"
-                aria-label="Close dialog"
-                onClick={() => setTempPasswordModalOpen(false)}
-              >
-                ×
-              </button>
-            </div>
-            <div className="admin-form admin-form-single">
-              <label>
-                User
-                <input value={tempPasswordData.username} readOnly />
-              </label>
-              <label>
-                One-Time Temporary Password
-                {/* Auto-generated server-side, deliberately read-only — this
-                    is a value to copy and hand to the user, not a password
-                    you choose yourself. Use "Reset Password" instead if you
-                    want to set a specific password. */}
-                <input value={tempPasswordData.password || (tempPasswordError ? "" : "Generating...")} readOnly />
-              </label>
-              {tempPasswordError && <div className="admin-form-error" role="alert">{tempPasswordError}</div>}
-              {tempPasswordData.password && (
-                <div className="admin-form-success" role="status">
-                  Copy this password and share it with <strong>{tempPasswordData.username}</strong> through
-                  a secure channel — it won't be shown again. They must sign in with it, and the portal will
-                  immediately require them to set a password of their own choosing before they can reach
-                  their dashboard.
-                </div>
-              )}
-              <div className="admin-form-actions">
-                <button type="button" className="secondary-btn" onClick={() => setTempPasswordModalOpen(false)}>
-                  Close
-                </button>
+        <AdminModal title="Temporary Password" onClose={() => setTempPasswordModalOpen(false)} closeOnOverlay={false}>
+          <div className="admin-form admin-form-single">
+            <label>
+              User
+              <input value={tempPasswordData.username} readOnly />
+            </label>
+            <label>
+              One-Time Temporary Password
+              {/* Auto-generated server-side and read-only on purpose: copy it and hand it to the user.
+                  Use "Reset Password" to set a specific password instead. */}
+              <input value={tempPasswordData.password || (tempPasswordError ? "" : "Generating...")} readOnly />
+            </label>
+            {tempPasswordError && <div className="admin-form-error" role="alert">{tempPasswordError}</div>}
+            {tempPasswordData.password && (
+              <div className="admin-form-success" role="status">
+                Copy this password and share it with <strong>{tempPasswordData.username}</strong> through a secure
+                channel — it won't be shown again. They must sign in with it, and the portal will immediately
+                require them to set a password of their own choosing before they can reach their dashboard.
               </div>
+            )}
+            <div className="admin-form-actions">
+              <button type="button" className="secondary-btn" onClick={() => setTempPasswordModalOpen(false)}>Close</button>
             </div>
           </div>
-        </div>
+        </AdminModal>
       )}
       <Footer />
     </div>
