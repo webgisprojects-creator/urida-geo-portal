@@ -439,6 +439,7 @@ export default function LoginPage() {
             <h2 className="form__title" id="login-modal-title">Login</h2>
             {message && (
               <div
+                role={messageType === "success" ? "status" : "alert"}
                 className={`form__message${messageType === "success" ? " form__message--success" : ""}`}
               >
                 {message}
@@ -448,6 +449,12 @@ export default function LoginPage() {
               <div className="form__input-group">
                 <input
                   type="text"
+                  id="login-username"
+                  name="username"
+                  aria-label="Username"
+                  autoComplete="username"
+                  autoFocus
+                  required
                   placeholder="Username"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
@@ -457,30 +464,24 @@ export default function LoginPage() {
               <div className="form__input-group" style={{ position: "relative" }}>
                 <input
                   type={showPassword ? "text" : "password"}
+                  id="login-password"
+                  name="password"
+                  aria-label="Password"
+                  autoComplete="current-password"
+                  required
                   placeholder="Password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="form__input"
-                  style={{ paddingRight: "40px" }}
+                  className="form__input form__input--with-toggle"
                 />
                 <button
                   type="button"
+                  className="password-toggle"
                   onClick={() => setShowPassword(!showPassword)}
-                  style={{
-                    position: "absolute",
-                    right: "10px",
-                    top: "50%",
-                    transform: "translateY(-50%)",
-                    background: "none",
-                    border: "none",
-                    cursor: "pointer",
-                    color: "#666",
-                    fontSize: "16px",
-                    padding: "0",
-                  }}
                   aria-label={showPassword ? "Hide password" : "Show password"}
+                  aria-pressed={showPassword}
                 >
-                  <i className={`fa-solid ${showPassword ? "fa-eye-slash" : "fa-eye"}`} />
+                  <i className={`fa-solid ${showPassword ? "fa-eye-slash" : "fa-eye"}`} aria-hidden="true" />
                 </button>
               </div>
               <div className="form__input-group">
@@ -493,7 +494,7 @@ export default function LoginPage() {
                         className="captcha-image"
                       />
                     ) : (
-                      <div className="captcha-placeholder">
+                      <div className="captcha-placeholder" role="status">
                         {captchaLoading ? "Loading CAPTCHA..." : "CAPTCHA unavailable"}
                       </div>
                     )}
@@ -525,6 +526,10 @@ export default function LoginPage() {
               <div className="form__input-group">
                 <input
                   type="text"
+                  id="login-captcha"
+                  name="captcha"
+                  aria-label="Enter CAPTCHA (case-sensitive)"
+                  required
                   placeholder="Enter CAPTCHA (case-sensitive)"
                   value={captcha}
                   onChange={(e) => setCaptcha(e.target.value)}

@@ -2717,6 +2717,7 @@ const html = `<div style="min-width:0; width:100%; max-width:100%; box-sizing:bo
           ) : (
             <select
               id="nagarNigamSelect"
+              aria-label="Select Nagar Nigam"
               className="select-field"
               value={selectedCity}
               onChange={handleCityChange}
@@ -2948,6 +2949,9 @@ const html = `<div style="min-width:0; width:100%; max-width:100%; box-sizing:bo
           <button
             className="map-btn profile-btn"
             title="Profile / Logout"
+            aria-label="Profile and logout"
+            aria-haspopup="menu"
+            aria-expanded={profileMenuOpen}
             ref={profileBtnRef}
             onClick={() => {
               setProfileMenuOpen((open) => !open);
@@ -2977,7 +2981,18 @@ const html = `<div style="min-width:0; width:100%; max-width:100%; box-sizing:bo
                   {loggedInUser}
                 </span>
               </div>
-              <div className="profile-dropdown-item" onClick={handleLogout}>
+              <div
+                className="profile-dropdown-item"
+                role="menuitem"
+                tabIndex={0}
+                onClick={handleLogout}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    handleLogout();
+                  }
+                }}
+              >
                 <i className="fas fa-sign-out-alt" />
                 Logout
               </div>
@@ -2994,6 +3009,8 @@ const html = `<div style="min-width:0; width:100%; max-width:100%; box-sizing:bo
               setProfileMenuOpen(false);
             }}
             title="Basemap &amp; Layers"
+            aria-label="Basemap and layers"
+            aria-expanded={controlsVisible}
           >
             <i className="fas fa-layer-group" />
           </button>
@@ -3045,6 +3062,7 @@ const html = `<div style="min-width:0; width:100%; max-width:100%; box-sizing:bo
                     className={`basemap-card ${baseMap === value ? "basemap-card--active" : ""}`}
                     style={{ "--bm-color": color }}
                     onClick={() => handleBaseMapChange(value)}
+                    aria-pressed={baseMap === value}
                   >
                     <span className="basemap-card__icon">
                       <i className={icon} />
@@ -3101,8 +3119,17 @@ const html = `<div style="min-width:0; width:100%; max-width:100%; box-sizing:bo
                       <span
                         className={`layer-toggle-switch ${layerVisibility[key] ? "layer-toggle-switch--on" : ""} ${disabled ? "layer-toggle-switch--disabled" : ""}`}
                         onClick={() => !disabled && toggleLayer(key)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            if (!disabled) toggleLayer(key);
+                          }
+                        }}
                         role="switch"
-                        aria-checked={layerVisibility[key]}
+                        tabIndex={disabled ? -1 : 0}
+                        aria-label={label}
+                        aria-disabled={disabled ? true : undefined}
+                        aria-checked={!!layerVisibility[key]}
                       >
                         <span className="layer-toggle-knob" />
                       </span>

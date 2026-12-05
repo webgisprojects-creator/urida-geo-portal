@@ -5858,3 +5858,14 @@ VERY SMALL MOBILES: up to 380px
   content: "+";
   font-size: 16px;
 }
+
+/* Keyboard focus ring for header controls (mouse users see no change). */
+.lucknow-header [role="button"]:focus-visible,
+.lucknow-header [role="menuitem"]:focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 2px;
+}
+.lucknow-header .back-button:focus-visible,
+.lucknow-header .menu-toggle:focus-visible {
+  outline-color: #ffffff;
+}
