@@ -88,3 +88,54 @@ test('empty tiles keep being shared after the file system link limit is reached'
   assert.equal((await fs.promises.stat(path.join(root, 'second.png'))).ino, after.ino);
   assert.deepEqual(await fs.promises.readFile(path.join(root, 'first.png')), buffer);
 });
+
+// Chainage junction / dry-run routes: only the input checks that answer
+// before any database call.
+// pg connects lazily; these only satisfy the env check at import time.
+for (const k of ['DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', 'DB_PASS']) process.env[k] ??= k === 'DB_PORT' ? '5432' : 'x';
+
+async function callChainageRoute(method, routePath, { query = {}, body = {}, params = {}, user } = {}) {
+  const { default: router } = await import('../src/routes/chainage.js');
+  const layer = router.stack.find((l) => l.route && l.route.path === routePath && l.route.methods[method]);
+  assert.ok(layer, `route ${method} ${routePath} is registered`);
+  const handler = layer.route.stack.at(-1).handle; // skip verifyToken
+  const out = {};
+  const res = {
+    status(c) { out.status = c; return this; },
+    json(b) { out.body = b; return this; },
+  };
+  await handler({ query, body, params, user }, res);
+  return out;
+}
+
+test('junction route is registered before the :roadId wildcard', async () => {
+  const { default: router } = await import('../src/routes/chainage.js');
+  const paths = router.stack.filter((l) => l.route).map((l) => l.route.path);
+  assert.ok(paths.indexOf('/api/chainage/:city/junction') < paths.indexOf('/api/chainage/:city/:roadId'));
+});
+
+test('junction needs two different roads', async () => {
+  const user = { role: 'admin' };
+  const params = { city: 'agra' };
+  let r = await callChainageRoute('get', '/api/chainage/:city/junction', { params, user, query: { road1: 'A' } });
+  assert.equal(r.status, 400);
+  r = await callChainageRoute('get', '/api/chainage/:city/junction', { params, user, query: { road1: 'A', road2: 'A' } });
+  assert.equal(r.status, 400);
+});
+
+test('dry-run is refused in production and rejects bad ranges', async () => {
+  const user = { role: 'admin' };
+  const saved = process.env.NODE_ENV;
+  try {
+    process.env.NODE_ENV = 'production';
+    let r = await callChainageRoute('post', '/api/create-patch/dry-run', { user, body: { city: 'agra', jobs: [] } });
+    assert.equal(r.status, 403);
+    process.env.NODE_ENV = 'test';
+    r = await callChainageRoute('post', '/api/create-patch/dry-run', { user, body: { city: 'agra', jobs: [] } });
+    assert.equal(r.status, 400);
+    r = await callChainageRoute('post', '/api/create-patch/dry-run', { user, body: { city: 'agra', jobs: [{ road_id: 'A', startPoint: 5, endPoint: 5 }] } });
+    assert.equal(r.status, 400);
+  } finally {
+    process.env.NODE_ENV = saved;
+  }
+});
