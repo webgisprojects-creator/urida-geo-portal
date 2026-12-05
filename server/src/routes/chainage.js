@@ -103,6 +103,124 @@ export const chainageDbConfig = {
         segmentIdColumn: "segment_id",
     },
 };
+// Junction-point detection between two selected roads, for the multi-road
+// Chainage workflow (Road 1: start -> junction, Road 2: junction -> end).
+// Read-only — the actual save still goes through the existing single-road
+// /api/create-patch, called twice by the client (once per road) with the
+// junction chainage as the shared boundary. That means a junction-based
+// patch is just two ordinary patch_table rows, no schema change, no new
+// write path here.
+//
+// MUST be registered before /api/chainage/:city/:roadId below — Express
+// matches routes in declaration order, and :roadId is a wildcard that
+// would otherwise swallow this request with roadId="junction" (confirmed
+// live: it did, silently returning an empty chainage-points array instead
+// of ever reaching this handler).
+router.get("/api/chainage/:city/junction", verifyToken, async (req, res) => {
+    const city = authorizeCityAccess(req, res, req.params.city);
+    if (!city) return;
+    const cfg = chainageDbConfig[city];
+    if (!cfg) return res.status(400).json({ error: "Unsupported city" });
+
+    const road1 = String(req.query.road1 || "").trim();
+    const road2 = String(req.query.road2 || "").trim();
+    if (!road1 || !road2) {
+        return res.status(400).json({ error: "road1 and road2 are required" });
+    }
+    if (road1 === road2) {
+        return res.status(400).json({ error: "road1 and road2 must be different roads" });
+    }
+
+    try {
+        // Tier 1: exact geometry intersection. Tier 2/3: nearest points
+        // within a growing tolerance (15m matches the existing
+        // /adjacent-roads adjacency threshold; 50m is a looser
+        // "still probably connected, flag it" fallback). First tier that
+        // matches wins.
+        const tierQuery = (toleranceMeters) => `
+            WITH r1 AS (
+                SELECT ST_Union(geom) AS geom
+                FROM ${cfg.segmentTable}
+                WHERE ${cfg.roadIdColumn} = $1
+            ), r2 AS (
+                SELECT ST_Union(geom) AS geom
+                FROM ${cfg.segmentTable}
+                WHERE ${cfg.roadIdColumn} = $2
+            )
+            SELECT
+                ST_AsGeoJSON(ST_ClosestPoint(r1.geom, r2.geom)) AS point_on_r1,
+                ST_AsGeoJSON(ST_ClosestPoint(r2.geom, r1.geom)) AS point_on_r2,
+                ST_Distance(r1.geom::geography, r2.geom::geography) AS gap_m
+            FROM r1, r2
+            WHERE r1.geom IS NOT NULL AND r2.geom IS NOT NULL
+              AND ${toleranceMeters === 0
+                ? "ST_Intersects(r1.geom, r2.geom)"
+                : `ST_DWithin(r1.geom::geography, r2.geom::geography, ${toleranceMeters})`}
+        `;
+
+        let tierResult = null;
+        let method = null;
+        for (const [tolerance, tierName] of [[0, "intersects"], [15, "nearest_endpoint"], [50, "nearest_tolerance"]]) {
+            const result = await pool1.query(tierQuery(tolerance), [road1, road2]);
+            if (result.rows.length && result.rows[0].point_on_r1) {
+                tierResult = result.rows[0];
+                method = tierName;
+                break;
+            }
+        }
+
+        if (!tierResult) {
+            return res.json({ found: false });
+        }
+
+        // Snap the junction point to the nearest chainage segment on each
+        // road, then reuse that segment's numeric suffix as the chainage
+        // value — the exact same value space /api/create-patch already
+        // compares startPoint/endPoint against
+        // (split_part(segment_id, 'S', 2)), so this plugs straight into
+        // the existing dropdown/save flow with no new unit conversion.
+        const nearestChainage = async (roadId, pointGeoJson) => {
+            const q = `
+                SELECT ${cfg.segmentIdColumn} AS segment_id,
+                    CAST(split_part(${cfg.segmentIdColumn}, 'S', 2) AS NUMERIC) AS chainage
+                FROM ${cfg.segmentTable}
+                WHERE ${cfg.roadIdColumn} = $1
+                ORDER BY geom::geography <-> ST_SetSRID(ST_GeomFromGeoJSON($2), 4326)::geography
+                LIMIT 1
+            `;
+            const r = await pool1.query(q, [roadId, pointGeoJson]);
+            return r.rows[0] || null;
+        };
+
+        const [road1Near, road2Near] = await Promise.all([
+            nearestChainage(road1, tierResult.point_on_r1),
+            nearestChainage(road2, tierResult.point_on_r2),
+        ]);
+
+        if (!road1Near || !road2Near) {
+            return res.json({ found: false });
+        }
+
+        // The client draws its junction marker from this (MapContainer: info.junctionPoint.lon/lat).
+        const junctionCoords = JSON.parse(tierResult.point_on_r1)?.coordinates;
+        res.json({
+            found: true,
+            method,
+            approximate: method === "nearest_tolerance",
+            junctionPoint: Array.isArray(junctionCoords) ? { lon: junctionCoords[0], lat: junctionCoords[1] } : null,
+            gapMeters: tierResult.gap_m != null ? Number(tierResult.gap_m) : null,
+            road1: { road_id: road1, segmentId: road1Near.segment_id, chainage: Number(road1Near.chainage) },
+            road2: { road_id: road2, segmentId: road2Near.segment_id, chainage: Number(road2Near.chainage) },
+        });
+    } catch (err) {
+        if (isMissingRelationError(err)) {
+            return sendFeatureUnavailable(res, city, "Chainage junction detection");
+        }
+        console.error("[chainage] junction detection failed:", err.message);
+        res.status(500).json({ error: "Unable to detect junction point" });
+    }
+});
+
 router.get("/api/chainage/:city/:roadId", verifyToken, async (req, res) => {
     const city = authorizeCityAccess(req, res, req.params.city);
     if (!city) return;
@@ -390,6 +508,100 @@ if (existingPatchRes.rows.length > 0) {
         res.status(500).json({ error: "Unable to create patch" });
     } finally {
         client.release();
+    }
+});
+
+// Dry-run only — computes the same segment list /api/create-patch would
+// resolve for one or more jobs, plus the same {patchId, roadId, segments}
+// shape /api/kmc/submit-project-patches would build, WITHOUT ever
+// inserting into patch_table or calling KMC. Exists so the junction-based
+// multi-road workflow can be verified end-to-end without writing test
+// data into a live, shared database. Gated to non-production so it can
+// never accidentally become a real write path.
+router.post("/api/create-patch/dry-run", verifyToken, async (req, res) => {
+    if (process.env.NODE_ENV === "production") {
+        return res.status(403).json({ error: "Dry-run is not available in production" });
+    }
+
+    const { city, jobs } = req.body;
+    const cityKey = authorizeCityAccess(req, res, city);
+    if (!cityKey) return;
+    const cfg = chainageDbConfig[cityKey];
+    if (!cfg) return res.status(400).json({ error: "Invalid city" });
+
+    if (!Array.isArray(jobs) || jobs.length === 0) {
+        return res.status(400).json({ error: "jobs is required (array of {road_id, startPoint, endPoint})" });
+    }
+
+    try {
+        const patches = [];
+        for (const job of jobs) {
+            const road_id = job?.road_id;
+            const start = Number(job?.startPoint);
+            const end = Number(job?.endPoint);
+            if (!road_id || Number.isNaN(start) || Number.isNaN(end) || start >= end) {
+                return res.status(400).json({ error: `Invalid range for road_id ${road_id}` });
+            }
+
+            const patchId = `${road_id}P${start}T${end}`;
+            // Identical SELECT to /api/create-patch's segQuery above — this
+            // is what proves the dry-run payload matches what a real save
+            // would actually write, not a separate re-implementation that
+            // could silently drift out of sync with it.
+            const segQuery = `
+                SELECT ${cfg.segmentIdColumn} AS segment_id
+                FROM ${cfg.segmentTable}
+                WHERE ${cfg.roadIdColumn} = $1
+                    AND CAST(split_part(${cfg.segmentIdColumn}, 'S', 2) AS NUMERIC) > $2
+                    AND CAST(split_part(${cfg.segmentIdColumn}, 'S', 2) AS NUMERIC) <= $3
+                ORDER BY CAST(split_part(${cfg.segmentIdColumn}, 'S', 2) AS NUMERIC)
+            `;
+            const segRes = await pool1.query(segQuery, [road_id, start, end]);
+            const rawSegmentIds = segRes.rows.map((r) => r.segment_id);
+
+            // Dedupe while preserving order (Set preserves insertion order
+            // in JS, and rawSegmentIds is already ORDER BY chainage) — a
+            // real /api/create-patch call would hit the
+            // patch_table_natural_key unique constraint and roll back the
+            // *entire* patch if the source table genuinely has duplicate
+            // segment_id rows for this road/range, so surfacing it here
+            // catches that before a real save ever attempts it.
+            const uniqueSegmentIds = [...new Set(rawSegmentIds)];
+
+            patches.push({
+                patch_id: patchId,
+                road_id: String(road_id),
+                startPoint: start,
+                endPoint: end,
+                wouldInsertRows: rawSegmentIds.length,
+                segments: uniqueSegmentIds,
+                hadDuplicateSegmentIds: uniqueSegmentIds.length !== rawSegmentIds.length,
+            });
+        }
+
+        // Same reshape /api/kmc/submit-project-patches applies before
+        // calling the real KMC endpoint (patch_id -> patchId, road_id ->
+        // roadId) — see server/src/routes/kmc.js:141-145.
+        const kmcPayloadPreview = {
+            patches: patches.map((p) => ({
+                patchId: p.patch_id,
+                roadId: p.road_id,
+                segments: p.segments,
+            })),
+        };
+
+        res.json({
+            dryRun: true,
+            wroteToDb: false,
+            calledKmc: false,
+            patches,
+            kmcPayloadPreview,
+        });
+    } catch (err) {
+        if (isMissingRelationError(err)) {
+            return sendFeatureUnavailable(res, cityKey, "Chainage dry-run");
+        }
+        res.status(500).json({ error: err.message || "Dry-run failed" });
     }
 });
 

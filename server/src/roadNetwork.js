@@ -1780,7 +1780,7 @@ router.get("/:cityCode/details", async (req, res) => {
   console.log(`🛣️ API CALLED: /${req.params.cityCode}/details (Filtered Road List) - Filter: ${req.query.filter}`);
   try {
     const { cityCode } = req.params;
-    const { filter, include_geom, page, limit, bbox, includeRoadId } = req.query;
+    const { filter, include_geom, page, limit, bbox, includeRoadId, includeRoadIds } = req.query;
     const table = getRoadTable(cityCode);
 
     const { schema, table: tableName } = parseQualified(table);
@@ -1844,6 +1844,23 @@ router.get("/:cityCode/details", async (req, res) => {
       if (includeRoadId) {
         combinedValues.push(String(includeRoadId));
         bboxClause = `(${bboxClause} OR road_id = $${combinedValues.length})`;
+      }
+      // Chainage mode's multi-select: the whole selected + candidate road
+      // set must survive the bbox narrowing, not just one clicked road (see
+      // includeRoadId above) - otherwise the tight zoom-to-road Chainage
+      // does on open shrinks mapExtent enough that this same bbox filter
+      // drops every candidate down to whatever sliver of the map is left.
+      const includeIdList = includeRoadIds
+        ? String(includeRoadIds).split(",").map((id) => id.trim()).filter(Boolean)
+        : [];
+      if (includeIdList.length) {
+        combinedValues.push(includeIdList);
+        // road_id is text in some cities' tables and numeric in others (see
+        // the same ambiguity handled client-side by the CQL id-quoting
+        // regex) - cast both sides to text so this works regardless of the
+        // underlying column type instead of relying on Postgres's = ANY()
+        // type inference across a mixed-city codebase.
+        bboxClause = `(${bboxClause} OR road_id::text = ANY($${combinedValues.length}::text[]))`;
       }
       combinedText = combinedText ? `(${combinedText}) AND ${bboxClause}` : bboxClause;
     }

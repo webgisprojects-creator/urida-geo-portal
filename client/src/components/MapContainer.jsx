@@ -1138,6 +1138,7 @@ const MapContainer = forwardRef(({
   selectedRoadIds = EMPTY_ARRAY, // ⭐ NEW: Array of currently selected road IDs
   isMultiSelectMode = false, // ⭐ NEW: Multi-select active flag
   multiSelectCandidateRoadIds = EMPTY_ARRAY, //chainage
+  onToggleRoadSelection = null, // Dashboard's single toggle helper — shared by the table row click and a map click in multi-select Chainage mode, see the map-click handler below. //chainage
   tableFilterActive = false,
   layerFilters = {}, // ⭐ NEW
   drawMode = null, // ⭐ NEW
@@ -1292,6 +1293,14 @@ const MapContainer = forwardRef(({
   // below, so it lets that effect tell "mode just changed" apart from
   // "zoomFilter changed" even though both are in its dependency array.
   const prevZoomEffectModeRef = useRef(mode); //chainage
+  // Multi-road Chainage selection should auto-fit once (when the session
+  // starts), then leave manual pan/zoom alone — even as more roads get
+  // added to the selection — until the user explicitly asks to re-fit via
+  // the "Zoom to Selected Roads" button. Reset whenever the selection is
+  // cleared or Chainage mode exits (see the AUTO-ZOOM effect below).
+  const hasAutoFittedMultiRoadSelectionRef = useRef(false); //chainage
+  const manualRefitRequestedRef = useRef(false); //chainage
+  const lastAutoFitExtentRef = useRef(null); //chainage
   const showPopupRef = useRef(null);
   const closePopupRef = useRef(null);
   const osmReverseCacheRef = useRef(new Map());
@@ -1470,56 +1479,75 @@ const MapContainer = forwardRef(({
   const [multiRoadConfirmSaving, setMultiRoadConfirmSaving] = useState(false);//chainage
   const multiRoadPreviewLayerRef = useRef(null);//chainage
 
+  // Junction-point detection for a 2-connected-road Chainage patch — see
+  // GET /api/chainage/:city/junction (server/src/routes/chainage.js).
+  // Deliberately schema-free: the junction just supplies the boundary
+  // chainage values for two ordinary, independent /api/create-patch calls
+  // (Road 1: 0 -> junction chainage, Road 2: junction chainage -> end),
+  // not a new shared patch_id. //chainage
+  const [junctionInfo, setJunctionInfo] = useState(null);//chainage - null | {found:false} | {found:true, method, approximate, road1:{...}, road2:{...}}
+  const [junctionLoading, setJunctionLoading] = useState(false);//chainage
+  const [junctionPatchSaving, setJunctionPatchSaving] = useState(false);//chainage
+  const junctionLookupCacheRef = useRef(new Map());//chainage
+  const junctionMarkerLayerRef = useRef(null);//chainage
+
   const URL_LOCATION_PIN_SVG = `data:image/svg+xml;utf8,${encodeURIComponent(`
 <svg xmlns="http://www.w3.org/2000/svg" width="42" height="56" viewBox="0 0 42 56">
   <path d="M21 2C10.5 2 3 9.7 3 20.3C3 34.5 21 54 21 54S39 34.5 39 20.3C39 9.7 31.5 2 21 2Z" fill="#E74C3C" stroke="#B91C1C" stroke-width="2"/>
   <circle cx="21" cy="20" r="7" fill="#FFFFFF" stroke="#B91C1C" stroke-width="2"/>
 </svg>
 `)}`;
-  const urlLocationMarkerSourceRef = useRef(new VectorSource());//chainage
-  const urlLocationMarkerLayerRef = useRef(null);//chainage
-  // Full-size pin while the worker hasn't picked a road yet ("you were
-  // dropped here"); once a road is selected, the pin has done its job and
-  // only needs to stay as a low-key reference point, not compete visually
-  // with the chainage layer that's now the priority.
-  const URL_LOCATION_PIN_STYLE = new Style({
-    image: new Icon({
-      src: URL_LOCATION_PIN_SVG,
-      anchor: [0.5, 1],
-      anchorXUnits: "fraction",
-      anchorYUnits: "fraction",
-      scale: 1,
-    }),
-  });
-  const URL_LOCATION_DOT_STYLE = new Style({
-    image: new CircleStyle({
-      radius: 6,
-      fill: new Fill({ color: "#E74C3C" }),
-      stroke: new Stroke({ color: "#B91C1C", width: 1.5 }),
-    }),
-  });
-  const location = useLocation();//chainage
-  // Lets the map-click handler (registered once inside the [city]-only map
-  // effect) read the *current* mode without a stale closure and without
-  // forcing that whole effect (and the map) to rebuild when mode toggles.
-  const modeRef = useRef(mode);//chainage
-  modeRef.current = mode;//chainage
-  // Same distinguishing signal Dashboard.jsx uses: mode=CHAINAGE alone can
-  // also mean someone manually toggled the generic Chainage button, not
-  // necessarily a KMC/iGile field-task redirect — project_id+user_id only
-  // ever come from the actual redirect link. Declared here (rather than
-  // nearer its other chainage-URL-param siblings further down) so it's
-  // available to openChainageForRoadId, defined earlier in this file.
-  const isFieldTaskMode = mode === "CHAINAGE" && (() => {
-    const p = new URLSearchParams(location.search);
-    return !!(p.get("project_id") && p.get("user_id"));
-  })();//chainage
-  // The one ward a field-task redirect actually assigns work in — neighboring
-  // wards (fieldTaskWardList) are loaded for context/labels only, per
-  // openChainageForRoadId's ward-membership gate below.
-  const fieldTaskTargetWard = isFieldTaskMode
-    ? Number(new URLSearchParams(location.search).get("ward"))
-    : NaN;//chainage
+const urlLocationMarkerSourceRef = useRef(new VectorSource());//chainage
+const urlLocationMarkerLayerRef = useRef(null);//chainage
+// Full-size pin while the worker hasn't picked a road yet ("you were
+// dropped here"); once a road is selected, the pin has done its job and
+// only needs to stay as a low-key reference point, not compete visually
+// with the chainage layer that's now the priority.
+const URL_LOCATION_PIN_STYLE = new Style({
+  image: new Icon({
+    src: URL_LOCATION_PIN_SVG,
+    anchor: [0.5, 1],
+    anchorXUnits: "fraction",
+    anchorYUnits: "fraction",
+    scale: 1,
+  }),
+});
+const URL_LOCATION_DOT_STYLE = new Style({
+  image: new CircleStyle({
+    radius: 6,
+    fill: new Fill({ color: "#E74C3C" }),
+    stroke: new Stroke({ color: "#B91C1C", width: 1.5 }),
+  }),
+});
+const location = useLocation();//chainage
+// Lets the map-click handler (registered once inside the [city]-only map
+// effect) read the *current* mode without a stale closure and without
+// forcing that whole effect (and the map) to rebuild when mode toggles.
+const modeRef = useRef(mode);//chainage
+modeRef.current = mode;//chainage
+// Same stale-closure problem, same fix — the map-click handler needs the
+// *current* multi-select flag, not whatever it was when that effect last
+// rebuilt. //chainage
+const isMultiSelectModeRef = useRef(isMultiSelectMode);//chainage
+isMultiSelectModeRef.current = isMultiSelectMode;//chainage
+const onToggleRoadSelectionRef = useRef(onToggleRoadSelection);//chainage
+onToggleRoadSelectionRef.current = onToggleRoadSelection;//chainage
+// Same distinguishing signal Dashboard.jsx uses: mode=CHAINAGE alone can
+// also mean someone manually toggled the generic Chainage button, not
+// necessarily a KMC/iGile field-task redirect — project_id+user_id only
+// ever come from the actual redirect link. Declared here (rather than
+// nearer its other chainage-URL-param siblings further down) so it's
+// available to openChainageForRoadId, defined earlier in this file.
+const isFieldTaskMode = mode === "CHAINAGE" && (() => {
+  const p = new URLSearchParams(location.search);
+  return !!(p.get("project_id") && p.get("user_id"));
+})();//chainage
+// The one ward a field-task redirect actually assigns work in — neighboring
+// wards (fieldTaskWardList) are loaded for context/labels only, per
+// openChainageForRoadId's ward-membership gate below.
+const fieldTaskTargetWard = isFieldTaskMode
+  ? Number(new URLSearchParams(location.search).get("ward"))
+  : NaN;//chainage
 
   useEffect(() => {
     const handleResize = () => {
@@ -3700,10 +3728,14 @@ const MapContainer = forwardRef(({
         visible: false,
       });
 
-      // Above the admin zone/ward boundary layers (zIndex ~39970-39985) - this
-      // renders the selected road's chainage/distance points during patch
-      // creation and must never be hidden behind a boundary line.
-      chainageLayerRef.current.setZIndex(40000);
+  // Above the admin zone/ward boundary layers (zIndex ~39970-39985) - this
+  // renders the selected road's chainage/distance points during patch
+  // creation and must never be hidden behind a boundary line. Also above
+  // the selected-road highlight (zIndex 40000, added later in the layer
+  // stack so it would otherwise draw on top and bury the chainage points)
+  // — chainage points are the priority visualization once a road is
+  // selected for patch creation.
+  chainageLayerRef.current.setZIndex(40500);
 
       map.addLayer(roadLayerRef.current);
       map.addLayer(chainageLayerRef.current);
@@ -4266,7 +4298,17 @@ const MapContainer = forwardRef(({
             props.ROAD_ID ||
             props.gis_id;
           if (roadId) {
-            await handleChainageRoadClickRef.current?.(roadId, props, featureInfoController.signal);
+            // Multi-select Chainage: a road click toggles it into/out of
+            // selectedRoadIds via the exact same helper the table
+            // checkbox uses (Dashboard's toggleRoadSelection) — it must
+            // never fall through to openChainageForRoadId's single-road
+            // view, which would silently bypass the multi-select array
+            // entirely (the gap this fixes).
+            if (isMultiSelectModeRef.current) {
+              onToggleRoadSelectionRef.current?.(String(roadId));
+              return;
+            }
+            await openChainageForRoadId(roadId, props, featureInfoController.signal);
             return;
           }
         }
@@ -4420,7 +4462,11 @@ const MapContainer = forwardRef(({
           roadProps.ROAD_ID ||
           roadProps.gis_id;
         if (roadId) {
-          await handleChainageRoadClickRef.current?.(roadId, roadProps, featureInfoController.signal);
+          if (isMultiSelectModeRef.current) {
+            onToggleRoadSelectionRef.current?.(String(roadId));
+            return;
+          }
+          await openChainageForRoadId(roadId, roadProps, featureInfoController.signal);
           return;
         }
         // No resolvable road_id on this feature — fall through to the
@@ -4480,7 +4526,11 @@ const MapContainer = forwardRef(({
                   nearestProps.ROAD_ID ||
                   nearestProps.gis_id;
                 if (roadId) {
-                  await handleChainageRoadClickRef.current?.(roadId, nearestProps, featureInfoController.signal);
+                  if (isMultiSelectModeRef.current) {
+                    onToggleRoadSelectionRef.current?.(String(roadId));
+                    return;
+                  }
+                  await openChainageForRoadId(roadId, nearestProps, featureInfoController.signal);
                   return;
                 }
               }
@@ -5407,6 +5457,20 @@ const MapContainer = forwardRef(({
     // panel/road selection instead of leaving it stranded — see
     // closeChainagePanel below (same routine as the panel's own ✕ button).
     closeChainagePanel: () => closeChainagePanelRef.current?.(),
+    // Manual escape hatch for the auto-zoom-once guard (see the AUTO-ZOOM
+    // effect) — re-fits to the last extent that effect computed, with no
+    // network round trip, instead of forcing a fresh auto-fit on every
+    // selection change. //chainage
+    refitToSelectedRoads: () => {
+      const map = mapRef.current;
+      const extent = lastAutoFitExtentRef.current;
+      if (!map || !extent) return;
+      map.getView().fit(extent, {
+        padding: getAutoZoomPadding(false),
+        duration: 800,
+        maxZoom: baseMap === "satellite" ? SATELLITE_MAX_ZOOM : 18,
+      });
+    },
   }));
 
   useEffect(() => {
@@ -7576,15 +7640,71 @@ const MapContainer = forwardRef(({
     return EMPTY_ARRAY;
   }, [isMultiSelectMode, selectedRoadIds, selectedRoadId]);
 
+  // Selected/candidate road highlighting must never depend on whatever the
+  // (bbox-scoped, see Dashboard.jsx's table fetch) road table happens to
+  // currently hold — a road picked from the table or carried over as a
+  // multi-select candidate can easily sit outside the map's current tight
+  // extent, and clickedGeometriesCacheRef is only ever populated by an
+  // actual map click. This fetches geometry for any road id not already
+  // cached, straight from the WFS road layer by id — independent of map
+  // extent or table filter. Returns how many of `ids` it was able to
+  // resolve.
+  const fetchRoadGeometriesByIds = useCallback(async (ids) => {
+    const missingIds = (ids || [])
+      .map(String)
+      .filter((id) => id && !clickedGeometriesCacheRef.current.has(id));
+    if (!missingIds.length || !cfg1) return 0;
+    const isDss = mode === "DSS" && !!activeDssLayer;
+
+    const idList = missingIds
+      .map((id) => (/^-?\d+$/.test(id) ? id : `'${id.replace(/'/g, "''")}'`))
+      .join(",");
+    // DSS selection: the id came from a DSS feature, whose geometry is on
+    // the module's own layer, not the plain road layer.
+    const idField = isDss ? "road_id" : cfg1.roadIdField;
+    const cqlFilter = `${idField} IN (${idList})`;
+    const wfsUrl =
+      `${GEOSERVER_BASE}/${cfg1.workspace}/ows?service=WFS&version=1.0.0&request=GetFeature` +
+      `&typeName=${encodeURIComponent(isDss ? activeDssLayer : cfg1.roadLayer)}` +
+      `&outputFormat=application/json` +
+      `&CQL_FILTER=${encodeURIComponent(cqlFilter)}`;
+
+    try {
+      const res = await fetch(wfsUrl);
+      if (!res.ok) return 0;
+      const geojson = await res.json();
+      if (!geojson?.features?.length) return 0;
+
+      const projection = mapRef.current?.getView()?.getProjection();
+      const format = new GeoJSON();
+      const features = format.readFeatures(geojson, {
+        dataProjection: "EPSG:4326",
+        featureProjection: projection,
+      });
+
+      let resolved = 0;
+      features.forEach((feature) => {
+        const props = feature.getProperties();
+        const roadId = props?.[idField];
+        const geometry = feature.getGeometry();
+        if (roadId != null && geometry) {
+          clickedGeometriesCacheRef.current.set(String(roadId), geometry);
+          resolved += 1;
+        }
+        if (isDss && props?.gis_id != null && geometry) {
+          clickedGeometriesCacheRef.current.set(String(props.gis_id), geometry);
+        }
+      });
+      return resolved;
+    } catch {
+      return 0;
+    }
+  }, [cfg1, mode, activeDssLayer]);
+
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-
-    // 1. Remove existing layer
-    if (selectedRoadLayerRef.current) {
-      map.removeLayer(selectedRoadLayerRef.current);
-      selectedRoadLayerRef.current = null;
-    }
+    let cancelled = false;
 
     // Chainage's own visualization (chainageLayerRef/segmentedRoadsLayerRef)
     // is the priority over this generic orange/yellow highlight for a
@@ -7594,6 +7714,10 @@ const MapContainer = forwardRef(({
     // multi-road *patch* selection, whose own visual feedback this same
     // layer provides and which chainage mode is expected to be active for.
     if (mode === "CHAINAGE" && !isMultiSelectMode && activeRoadIds.length > 0) {
+      if (selectedRoadLayerRef.current) {
+        map.removeLayer(selectedRoadLayerRef.current);
+        selectedRoadLayerRef.current = null;
+      }
       // Chainage's own layer (chainageLayerRef) isn't in setRoadDimming's
       // list, so dimming here only affects the generic road network/class
       // layers underneath it — chainage stays full-opacity and visually
@@ -7602,90 +7726,44 @@ const MapContainer = forwardRef(({
       setRoadDimming(true);
       refreshRoadWmsLayers();
       if (!drawInteractionRef.current) ensureMapInteractions(map);
-      return;
+      return () => {
+        cancelled = true;
+      };
     }
 
-    // 2. Clear out completely if no selections
+    // Clear out completely if no selections
     if (activeRoadIds.length === 0) {
+      if (selectedRoadLayerRef.current) {
+        map.removeLayer(selectedRoadLayerRef.current);
+        selectedRoadLayerRef.current = null;
+      }
       setSelectedRoadGeometry(null);
       setRoadDimming(false);
       refreshRoadWmsLayers();
       if (!drawInteractionRef.current) ensureMapInteractions(map);
-      return;
+      return () => {
+        cancelled = true;
+      };
     }
 
-    // 3. Find geometries in local cache
-    const geometries = activeRoadIds
-      .map((id) => clickedGeometriesCacheRef.current.get(String(id)))
-      .filter(Boolean);
-
-    console.log("[MapContainer] activeRoadIds:", activeRoadIds);
-    console.log("[MapContainer] Found geometries in cache:", geometries.length, "out of", activeRoadIds.length);
-
-    // If geometry not in cache, fetch it from server
-    if (geometries.length === 0 && activeRoadIds.length > 0 && mode !== "CHAINAGE") {
-      const missingIds = activeRoadIds.filter(id => !clickedGeometriesCacheRef.current.has(String(id)));
-      if (missingIds.length > 0) {
-        console.log("[MapContainer] Fetching missing geometries for:", missingIds);
-        const cfg = cityConfig[city.toLowerCase()] || {};
-        // DSS selection: the id came from a DSS feature — its geometry is
-        // on the module's own layer, not the plain road layer.
-        const typeName = mode === "DSS" && activeDssLayer ? activeDssLayer : cfg.roadLayer;
-        if (typeName) {
-          const idList = missingIds.map(id => `'${String(id).replace(/'/g, "''")}'`).join(",");
-          const cql = `road_id IN (${idList})`;
-          const wfsUrl =
-            `${GEOSERVER_BASE}/wfs` +
-            `?service=WFS` +
-            `&version=1.1.0` +
-            `&request=GetFeature` +
-            `&typeName=${encodeURIComponent(typeName)}` +
-            `&outputFormat=application/json` +
-            `&CQL_FILTER=${encodeURIComponent(cql)}` +
-            `&maxFeatures=10`;
-          fetch(wfsUrl)
-            .then(res => res.json())
-            .then(data => {
-              if (data?.features) {
-                const format = new GeoJSON();
-                const projection = map.getView()?.getProjection();
-                const features = format.readFeatures(data, {
-                  dataProjection: "EPSG:4326",
-                  featureProjection: projection
-                });
-                let cachedAny = false;
-                features.forEach(feature => {
-                  const geom = feature.getGeometry();
-                  const props = feature.getProperties();
-                  const roadId = props.road_id;
-                  const gisId = props.gis_id;
-                  if (roadId && geom) {
-                    clickedGeometriesCacheRef.current.set(String(roadId), geom);
-                    cachedAny = true;
-                    console.log("[MapContainer] Fetched and cached geometry for road_id:", roadId);
-                  }
-                  if (gisId && geom) {
-                    clickedGeometriesCacheRef.current.set(String(gisId), geom);
-                    cachedAny = true;
-                  }
-                });
-                // Re-run this effect now that geometries exist — the render
-                // below skipped drawing on this pass (cache was cold), so
-                // without this bump the selected road never gets its orange
-                // highlight (e.g. table-row click path).
-                if (cachedAny) {
-                  setHighlightGeomVersion((v) => v + 1);
-                }
-              }
-            })
-            .catch(err => console.error("[MapContainer] Failed to fetch geometries:", err));
-        }
+    // Renders whatever's currently cached for activeRoadIds — called once
+    // synchronously below (fast path, no network) and again after any
+    // background geometry fetch resolves, so a partially- or fully-missing
+    // cache upgrades to a full render instead of the layer just staying
+    // empty (the old "candidate/selected roads disappear" bug).
+    const renderFromCache = () => {
+      if (cancelled) return;
+      if (selectedRoadLayerRef.current) {
+        map.removeLayer(selectedRoadLayerRef.current);
+        selectedRoadLayerRef.current = null;
       }
-    }
 
-    // 4. Render layer
-    if (geometries.length > 0) {
-      console.log("[MapContainer] Rendering highlight layer with", geometries.length, "geometries");
+      const geometries = activeRoadIds
+        .map((id) => clickedGeometriesCacheRef.current.get(String(id)))
+        .filter(Boolean);
+
+      if (geometries.length === 0) return;
+
       const resolution = map.getView()?.getResolution() || 1;
       const features = geometries.map((geom) => {
         const feature = new Feature({ geometry: geom });
@@ -7736,8 +7814,52 @@ const MapContainer = forwardRef(({
       setRoadDimming(true);
       refreshRoadWmsLayers();
       if (!drawInteractionRef.current) ensureMapInteractions(map);
+    };
+
+    renderFromCache();
+
+    // Any id not already in clickedGeometriesCacheRef (e.g. picked from the
+    // table/candidate pool rather than clicked on the map) has no geometry
+    // to draw yet — fetch it by id, independent of the current map extent,
+    // then re-render. This is what keeps selected roads visible even when
+    // Chainage's tight zoom-to-road has shrunk the table's bbox down to
+    // barely more than one road.
+    const missingIds = activeRoadIds.filter(
+      (id) => !clickedGeometriesCacheRef.current.has(String(id))
+    );
+    if (missingIds.length) {
+      fetchRoadGeometriesByIds(missingIds).then(() => {
+        if (cancelled) return;
+        renderFromCache();
+        const stillMissing = activeRoadIds.filter(
+          (id) => !clickedGeometriesCacheRef.current.has(String(id))
+        );
+        if (stillMissing.length) {
+          // Deferred to a fresh macrotask: this fires from a WFS fetch
+          // promise with no fixed relationship to any component's render
+          // cycle, and calling it inline can land inside React's
+          // synchronous work on a sibling (DashboardPage often has a table
+          // re-render in flight from the same selection change) — React
+          // then flags it as "update on ForwardRef while rendering
+          // DashboardPage". setTimeout guarantees this runs in its own
+          // task, after the current render/commit has fully flushed.
+          setTimeout(() => {
+            if (cancelled) return;
+            showFeatureNotice({
+              feature: "Chainage",
+              message: "Candidate roads loaded in table, but geometry could not be rendered. Please zoom to selected road or retry.",
+              dedupeKey: `chainage-selected-geom-missing|${city}|${stillMissing.join(",")}`,
+              autoDismissMs: 5000,
+            });
+          }, 0);
+        }
+      });
     }
-  }, [activeRoadIds, selectedRoadId, baseMap, mode, isMultiSelectMode, highlightGeomVersion, activeDssLayer]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRoadIds, selectedRoadId, baseMap, mode, isMultiSelectMode, fetchRoadGeometriesByIds, showFeatureNotice, city, activeDssLayer]);
 
   // =====================================================
   // CANDIDATE ROADS (adjacent-but-not-yet-selected) — middle dimming tier
@@ -7753,13 +7875,20 @@ const MapContainer = forwardRef(({
     const map = mapRef.current;
     if (!map) return undefined;
 
-    if (candidateRoadLayerRef.current) {
-      map.removeLayer(candidateRoadLayerRef.current);
-      candidateRoadLayerRef.current = null;
-    }
-
     const ids = (multiSelectCandidateRoadIds || []).filter(Boolean);
-    if (!isMultiSelectMode || !cfg1 || ids.length === 0) return undefined;
+
+    // Only an intentional "no candidates" state (mode off or the list
+    // actually empty) clears the layer immediately. A fetch that later
+    // fails or comes back empty must NOT wipe out whatever candidate layer
+    // is already on the map — see the .then() below, which leaves the
+    // existing layer alone in that case instead of tearing it down first.
+    if (!isMultiSelectMode || !cfg1 || ids.length === 0) {
+      if (candidateRoadLayerRef.current) {
+        map.removeLayer(candidateRoadLayerRef.current);
+        candidateRoadLayerRef.current = null;
+      }
+      return undefined;
+    }
 
     let cancelled = false;
     const idList = ids
@@ -7775,13 +7904,47 @@ const MapContainer = forwardRef(({
     fetch(wfsUrl)
       .then((res) => (res.ok ? res.json() : null))
       .then((geojson) => {
-        if (cancelled || !geojson?.features?.length) return;
+        if (cancelled) return;
+        if (!geojson?.features?.length) {
+          // See the matching comment in the selected-road effect above —
+          // deferred so this WFS-response-driven notice never lands inside
+          // another component's synchronous render.
+          setTimeout(() => {
+            if (cancelled) return;
+            showFeatureNotice({
+              feature: "Chainage",
+              message: "Candidate roads loaded in table, but geometry could not be rendered. Please zoom to selected road or retry.",
+              dedupeKey: `chainage-candidate-geom-missing|${city}`,
+              autoDismissMs: 5000,
+            });
+          }, 0);
+          return;
+        }
         const projection = map.getView()?.getProjection();
         const format = new GeoJSON();
         const features = format.readFeatures(geojson, {
           dataProjection: "EPSG:4326",
           featureProjection: projection,
         });
+
+        // Cache every resolved geometry by road id — this is the same
+        // cache the selected-road highlight layer reads from (see
+        // clickedGeometriesCacheRef / fetchRoadGeometriesByIds above), so a
+        // candidate that gets picked (moves into selectedRoadIds) already
+        // has its geometry on hand without a second fetch.
+        features.forEach((feature) => {
+          const props = feature.getProperties();
+          const roadId = props?.[cfg1.roadIdField];
+          const geometry = feature.getGeometry();
+          if (roadId != null && geometry) {
+            clickedGeometriesCacheRef.current.set(String(roadId), geometry);
+          }
+        });
+
+        if (candidateRoadLayerRef.current) {
+          map.removeLayer(candidateRoadLayerRef.current);
+          candidateRoadLayerRef.current = null;
+        }
         const candidateLayer = new VectorLayer({
           source: new VectorSource({ features }),
           style: new Style({
@@ -7797,14 +7960,204 @@ const MapContainer = forwardRef(({
         candidateRoadLayerRef.current = candidateLayer;
       })
       .catch(() => {
-        // Non-critical visual aid — leave candidates undimmed-but-unhighlighted
-        // rather than surfacing an error for a purely cosmetic fetch.
+        // Non-critical visual aid — leave whatever candidate layer already
+        // exists rather than surfacing an error for a purely cosmetic fetch.
       });
 
     return () => {
       cancelled = true;
     };
-  }, [multiSelectCandidateRoadIds, isMultiSelectMode, cfg1]);
+  }, [multiSelectCandidateRoadIds, isMultiSelectMode, cfg1, city, showFeatureNotice]);
+
+  // =====================================================
+  // JUNCTION-POINT LOOKUP + MARKERS — for a 2-connected-road Chainage
+  // selection, fetches the geometric junction between the two roads (see
+  // GET /api/chainage/:city/junction) and renders it on the map, along
+  // with the boundary chainage values it computed for each road. Road
+  // order is preserved exactly as selected (selectedRoadIds[0] = Road 1,
+  // [1] = Road 2) — never re-sorted, matching the requirement that Road 1
+  // gets start->junction and Road 2 gets junction->end.
+  // =====================================================
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return undefined;
+
+    if (junctionMarkerLayerRef.current) {
+      map.removeLayer(junctionMarkerLayerRef.current);
+      junctionMarkerLayerRef.current = null;
+    }
+
+    if (mode !== "CHAINAGE" || !isMultiSelectMode || !cfg1) {
+      setJunctionInfo(null);
+      return undefined;
+    }
+    const ids = (selectedRoadIds || []).filter(Boolean);
+    if (ids.length !== 2) {
+      // 3+ roads: ordered multi-junction chaining isn't supported yet —
+      // surface that plainly instead of silently doing nothing.
+      if (ids.length > 2) {
+        showFeatureNotice({
+          feature: "Chainage",
+          message: "Junction-based patches currently support exactly 2 connected roads. Deselect down to 2 to use this workflow.",
+          dedupeKey: `chainage-junction-too-many|${city}`,
+          autoDismissMs: 4500,
+        });
+      }
+      setJunctionInfo(null);
+      return undefined;
+    }
+
+    const [road1, road2] = ids;
+    const cacheKey = `${road1}|${road2}`;
+    let cancelled = false;
+
+    const renderMarkers = (info) => {
+      if (cancelled || !info?.found || !info.junctionPoint) return;
+      const projection = map.getView()?.getProjection();
+      const junctionFeature = new Feature({
+        geometry: new Point(fromLonLat([info.junctionPoint.lon, info.junctionPoint.lat], projection)),
+      });
+      junctionFeature.set("markerType", "junction");
+      const markerLayer = new VectorLayer({
+        source: new VectorSource({ features: [junctionFeature] }),
+        style: new Style({
+          image: new CircleStyle({
+            radius: 9,
+            fill: new Fill({ color: "#E11D48" }),
+            stroke: new Stroke({ color: "#ffffff", width: 2 }),
+          }),
+        }),
+      });
+      // Above chainage points (40500) — the junction marker is the
+      // highest-priority visualization once a 2-road session is active.
+      markerLayer.setZIndex(41000);
+      map.addLayer(markerLayer);
+      junctionMarkerLayerRef.current = markerLayer;
+    };
+
+    const cached = junctionLookupCacheRef.current.get(cacheKey);
+    if (cached) {
+      setJunctionLoading(false);
+      setJunctionInfo(cached);
+      renderMarkers(cached);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    // Production networks/DB round trips are slower and less predictable
+    // than local dev — this query does up to 3 sequential PostGIS lookups
+    // server-side (see the endpoint's tiered fallback), so a hung/slow
+    // request must not leave the user staring at nothing. Abort and fall
+    // back to the manual-selection message if it takes too long; on a
+    // detected slow connection, allow more time before giving up rather
+    // than firing the fallback prematurely on a request that would have
+    // succeeded.
+    const controller = new AbortController();
+    const timeoutMs = getIsLowBandwidth() ? 15000 : 9000;
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    let timedOut = false;
+
+    setJunctionLoading(true);
+    fetch(
+      `/api/chainage/${city.toLowerCase()}/junction?road1=${encodeURIComponent(road1)}&road2=${encodeURIComponent(road2)}`,
+      { credentials: "include", signal: controller.signal }
+    )
+      .then(async (res) => ({ ok: res.ok, info: res.ok ? await res.json() : { found: false } }))
+      .then(({ ok, info }) => {
+        if (cancelled) return;
+        // Remember only real answers: a 500 or timeout must stay retryable.
+        if (ok) junctionLookupCacheRef.current.set(cacheKey, info);
+        setJunctionInfo(info);
+        if (!info?.found) {
+          // Deferred to a fresh macrotask — this fires from a fetch
+          // promise with no fixed relationship to any component's render
+          // cycle, and calling it inline can land inside React's
+          // synchronous work on a sibling (same class of bug fixed
+          // earlier for the candidate/selected-road geometry notices).
+          setTimeout(() => {
+            if (cancelled) return;
+            showFeatureNotice({
+              feature: "Chainage",
+              message: "Junction point could not be detected automatically. Please select the junction point manually.",
+              dedupeKey: `chainage-junction-not-found|${city}|${cacheKey}`,
+              autoDismissMs: 6000,
+            });
+          }, 0);
+          return;
+        }
+        renderMarkers(info);
+        if (info.approximate) {
+          setTimeout(() => {
+            if (cancelled) return;
+            showFeatureNotice({
+              feature: "Chainage",
+              message: "Junction point detected approximately (roads are close but don't exactly touch) — please verify before saving.",
+              dedupeKey: `chainage-junction-approximate|${city}|${cacheKey}`,
+              autoDismissMs: 6000,
+            });
+          }, 0);
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        // A cleanup-triggered abort (selection changed mid-request) is
+        // expected and stays silent — `cancelled` is already true by the
+        // time it fires, so it never reaches here. An abort that gets
+        // here is the timeout firing on a genuinely slow request.
+        timedOut = err?.name === "AbortError";
+        setJunctionInfo({ found: false });
+        setTimeout(() => {
+          if (cancelled) return;
+          showFeatureNotice({
+            feature: "Chainage",
+            message: timedOut
+              ? "Junction lookup timed out — the connection may be slow. Please select the junction point manually or retry."
+              : "Junction point could not be detected automatically. Please select the junction point manually.",
+            dedupeKey: `chainage-junction-error|${city}|${cacheKey}`,
+            autoDismissMs: 6000,
+          });
+        }, 0);
+      })
+      .finally(() => {
+        clearTimeout(timeoutId);
+        if (!cancelled) setJunctionLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timeoutId);
+      controller.abort();
+    };
+  }, [selectedRoadIds, isMultiSelectMode, mode, cfg1, city, showFeatureNotice]);
+
+  // =====================================================
+  // MULTI-SELECT CHAINAGE POINTS — openChainageForRoadId only ever scopes
+  // the chainage WMS filter to a single road, so in multi-select mode a
+  // 2nd (or later) selected road's points never showed. Keep the filter in
+  // sync with the full selectedRoadIds set whenever multi-select +
+  // Chainage mode are both active, so points render for every selected
+  // road simultaneously.
+  // =====================================================
+  useEffect(() => {
+    if (mode !== "CHAINAGE" || !isMultiSelectMode || !cfg1) return;
+    const ids = (selectedRoadIds || []).filter(Boolean);
+    if (!ids.length) return;
+
+    const chainageSource = chainageLayerRef.current?.getSource?.();
+    if (!chainageSource) return;
+
+    const idList = ids
+      .map((id) => (/^-?\d+$/.test(String(id)) ? String(id) : `'${String(id).replace(/'/g, "''")}'`))
+      .join(",");
+    const unionFilter = `${cfg1.roadIdField} IN (${idList})`;
+
+    chainageSource.updateParams({
+      CQL_FILTER: unionFilter,
+      STYLES: "chainage_distance_label",
+    });
+    chainageLayerRef.current.setVisible(true);
+  }, [selectedRoadIds, isMultiSelectMode, mode, cfg1]);
 
 
 
@@ -7837,6 +8190,9 @@ const MapContainer = forwardRef(({
       }
       setSelectedRoadGeometry(null);
       setRoadDimming(false);
+      // Selection cleared — the next multi-road Chainage session starts
+      // fresh and gets its own single auto-fit again.
+      hasAutoFittedMultiRoadSelectionRef.current = false;
 
       // Redirected chainage links target a specific lat/lon marker —
       // don't snap the view back to the generic city default over it.
@@ -7884,6 +8240,17 @@ const MapContainer = forwardRef(({
           maxZoom: baseMap === "satellite" ? SATELLITE_MAX_ZOOM : 18,
         });
       }
+      return;
+    }
+
+    // Multi-road Chainage selection auto-fits once per session, then
+    // leaves manual pan/zoom alone even as more roads get added — the
+    // "Zoom to Selected Roads" button (via the refitToSelectedRoads
+    // imperative method below) is the only way to re-fit after that.
+    // Single-select / non-Chainage zoom behavior is completely unaffected
+    // — this guard only applies when both conditions hold.
+    const isMultiRoadChainageSession = isMultiSelectMode && mode === "CHAINAGE";
+    if (isMultiRoadChainageSession && hasAutoFittedMultiRoadSelectionRef.current) {
       return;
     }
 
@@ -8046,6 +8413,14 @@ const MapContainer = forwardRef(({
               });
             }
           }
+          // Cache the extent so the "Zoom to Selected Roads" button can
+          // re-fit later without a network round trip, and mark this
+          // multi-road Chainage session as having had its one auto-fit —
+          // see the skip-guard above.
+          lastAutoFitExtentRef.current = fitExtent;
+          if (isMultiRoadChainageSession) {
+            hasAutoFittedMultiRoadSelectionRef.current = true;
+          }
         }
       })
       .catch((err) => {
@@ -8055,7 +8430,7 @@ const MapContainer = forwardRef(({
     return () => {
       if (autoZoomDetailsAbortRef.current) autoZoomDetailsAbortRef.current.abort();
     };
-  }, [zoomFilter, city, isMobileView, baseMap, location.search, mode, activeDssLayer]);
+  }, [zoomFilter, city, isMobileView, baseMap, location.search, mode, isMultiSelectMode, activeDssLayer]);
 
 
   //chainage
@@ -8543,6 +8918,61 @@ const MapContainer = forwardRef(({
       multiRoadPreviewLayerRef.current = null;
     }
   }, []);//chainage
+
+  // Junction-based 2-road patch save — two ordinary /api/create-patch
+  // calls (same endpoint the single-road form already uses), bounded at
+  // the detected junction instead of the whole road. No new schema, no
+  // shared patch_id: Road 1 and Road 2 end up as two independent
+  // patch_table rows/patch_ids, submitted to KMC together exactly like
+  // any other two-patch selection (see /api/grouped-patches-by-selection
+  // and /api/kmc/submit-project-patches — both unchanged). //chainage
+  const handleCreateJunctionPatch = useCallback(async () => {//chainage
+    if (!junctionInfo?.found) return;
+    const ids = (selectedRoadIds || []).filter(Boolean);
+    if (ids.length !== 2) return;
+    const [road1Id, road2Id] = ids; // preserves the user's own selection order
+
+    setJunctionPatchSaving(true);
+    const cityParam = city.toLowerCase();
+    const results = { created: 0, alreadyExists: 0, failed: 0 };
+
+    // Road 1: start of road -> junction. Road 2: junction -> end of road.
+    // segment_id values are road_id-specific strings (e.g. "<road1>S10"
+    // vs "<road2>S10"), so there's no possibility of the two calls ever
+    // writing the same segment_id, even when both ranges share the same
+    // numeric suffix.
+    const jobs = [
+      { road_id: road1Id, startPoint: 0, endPoint: junctionInfo.road1.chainage },
+      { road_id: road2Id, startPoint: junctionInfo.road2.chainage, endPoint: FULL_ROAD_END_SENTINEL },
+    ];
+
+    for (const job of jobs) {
+      try {
+        const res = await fetch("/api/create-patch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ city: cityParam, ...job }),
+        });
+        const data = await res.json();
+        if (data.alreadyExists) results.alreadyExists += 1;
+        else if (!res.ok) results.failed += 1;
+        else results.created += 1;
+      } catch {
+        results.failed += 1;
+      }
+    }
+
+    setJunctionPatchSaving(false);
+    showFeatureNotice({
+      feature: "Chainage",
+      message: `Junction patch: ${results.created} created, ${results.alreadyExists} already existed, ${results.failed} failed (2 roads, boundary at the detected junction).`,
+      dedupeKey: `chainage-junction-saved|${Date.now()}`,
+      autoDismissMs: 6000,
+    });
+
+    if (!showPatchTable) onPatchTableOpenRef.current?.();
+  }, [junctionInfo, selectedRoadIds, city, showFeatureNotice, showPatchTable]);//chainage
 
   //chainage
   // const handleShowPatches = () => {
@@ -10167,6 +10597,43 @@ const MapContainer = forwardRef(({
             aria-label="Close message"
           >
             x
+          </button>
+        </div>
+      )}
+
+      {mode === "CHAINAGE" && isMultiSelectMode && junctionLoading && (  //chainage
+        // Real feedback for a slow production round trip — up to 3
+        // sequential PostGIS queries server-side, so this can visibly take
+        // a moment on a loaded connection. See the fetch timeout in the
+        // junction-lookup effect for the hard fallback if it never
+        // resolves.
+        <div className="feature-progress-notice" role="status" aria-live="polite">
+          <div className="feature-progress-notice__content">
+            <div className="feature-progress-notice__title">Chainage</div>
+            <div className="feature-progress-notice__message">Detecting junction point between selected roads…</div>
+          </div>
+        </div>
+      )}
+
+      {mode === "CHAINAGE" && isMultiSelectMode && junctionInfo?.found && (  //chainage
+        <div className="feature-progress-notice" role="status" aria-live="polite">
+          <div className="feature-progress-notice__content">
+            <div className="feature-progress-notice__title">
+              Junction detected{junctionInfo.approximate ? " (approximate)" : ""}
+            </div>
+            <div className="feature-progress-notice__message">
+              Road 1: start &rarr; chainage {junctionInfo.road1?.chainage}. Road 2: chainage {junctionInfo.road2?.chainage} &rarr; end.
+            </div>
+          </div>
+          <button
+            type="button"
+            className="feature-progress-notice__close"
+            onClick={handleCreateJunctionPatch}
+            disabled={junctionPatchSaving}
+            aria-label="Create junction patch"
+            style={{ width: "auto", padding: "0 10px" }}
+          >
+            {junctionPatchSaving ? "Saving..." : "Create Patch"}
           </button>
         </div>
       )}

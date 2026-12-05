@@ -2338,8 +2338,28 @@ const dssIndexOfLast =
     const includeRoadIdParam = (!isMultiSelectMode && selectedRoadId)
       ? `&includeRoadId=${encodeURIComponent(selectedRoadId)}`
       : "";
+    // Chainage mode zooms tightly to the selected road (see MapContainer's
+    // openChainageForRoadId/fitRoadFeatures), which shrinks mapExtent down
+    // to barely more than that one road — the bbox filter above would then
+    // legitimately return a table of ~1 row and drop every multi-select
+    // candidate. bbox must stay a "nearby roads" narrowing, never a way to
+    // hide roads the user has already selected or that are offered as
+    // pickable candidates, so OR every selected + candidate road id into
+    // the same query the same way includeRoadId already does for the
+    // single-select case above.
+    const chainageAlwaysIncludeIds = mode === "CHAINAGE"
+      ? [
+        ...(isMultiSelectMode ? (selectedRoadIds || []) : (selectedRoadId ? [selectedRoadId] : [])),
+        ...(multiSelectCandidateRoadIds || []),
+      ]
+      : [];
+    const includeRoadIdsParam = chainageAlwaysIncludeIds.length
+      ? `&includeRoadIds=${encodeURIComponent(
+        [...new Set(chainageAlwaysIncludeIds.map(String))].join(",")
+      )}`
+      : "";
     fetch(
-      `/api/road-networks/${city}/details?filter=${encodeURIComponent(roadFilter)}&page=${currentPage}&limit=${recordsPerPage}${bboxParam}${includeRoadIdParam}`,
+      `/api/road-networks/${city}/details?filter=${encodeURIComponent(roadFilter)}&page=${currentPage}&limit=${recordsPerPage}${bboxParam}${includeRoadIdParam}${includeRoadIdsParam}`,
       { signal: controller.signal }
     )
       .then((res) => res.json())
@@ -2360,7 +2380,7 @@ const dssIndexOfLast =
         endLoading("roadTable");
       });
     return () => controller.abort();
-  }, [roadFilter, city, shouldFetchTable, analysisResults, mapExtent, selectedRoadId, isMultiSelectMode, chainageCandidateContext.active, currentPage, recordsPerPage]);
+  }, [roadFilter, city, shouldFetchTable, analysisResults, mapExtent, selectedRoadId, isMultiSelectMode, chainageCandidateContext.active, currentPage, recordsPerPage, mode, selectedRoadIds, multiSelectCandidateRoadIds]);
 
   const buildSelectionFilter = useCallback((ids) => {
     if (!ids || ids.length === 0) return "";
@@ -2502,7 +2522,10 @@ const dssIndexOfLast =
     // pool (and the extra WMS/table load it costs) is no longer needed.
     // Narrow everything down to exactly the 2 selected roads instead —
     // this is the actual point of the cap: less data in flight, not just
-    // a smaller visible selection.
+    // a smaller visible selection. Confirmed with the user this is
+    // intentional product behavior (a patch spans at most 2 connected
+    // roads), not an incidental limit — do not remove without checking
+    // with them first.
     if (selectedIds.length >= 2) {
       lastFilterSourceRef.current = "table-candidates";
       const onlySelected = buildSelectionFilter(selectedIds);
@@ -2545,6 +2568,42 @@ const dssIndexOfLast =
     }
   };
 
+  // Single toggle helper for multi-select road picking, shared by the
+  // table row click (below) and a map click on a candidate/selected road
+  // (MapContainer.jsx, via the onToggleRoadSelection prop) — deliberately
+  // the *only* place selectedRoadIds gets mutated in multi-select mode, so
+  // the two entry points can never drift into separate selection state.
+  // road_id is normalized to a string before every comparison/lookup since
+  // it can arrive as a number from a WFS feature property vs a string from
+  // a table row.
+  const toggleRoadSelection = useCallback((rowId) => {
+    if (!rowId) return;
+    setSelectedRoadIds((prev) => {
+      const idStr = String(rowId);
+      const alreadySelected = prev.includes(idStr);
+      // Capped at 2 roads (a patch spanning more than one intersection
+      // isn't supported yet) — block a 3rd pick with an explanation
+      // rather than silently accepting it or letting the selection grow
+      // unbounded. Deselecting either road frees the slot back up.
+      if (!alreadySelected && isFieldTaskMode && prev.length >= 2) {
+        mapRef.current?.showFeatureNotice?.({
+          feature: "Chainage",
+          message: "You can select at most 2 connected roads for a patch. Deselect one first to pick a different road.",
+          dedupeKey: `multi-road-cap|${Date.now()}`,
+          autoDismissMs: 4000,
+        });
+        return prev;
+      }
+      const next = alreadySelected
+        ? prev.filter((id) => id !== idStr)
+        : [...prev, idStr];
+      if (isFieldTaskMode && next.length) {
+        fetchAndApplyMultiRoadCandidates(next);
+      }
+      return next;
+    });
+  }, [isFieldTaskMode, fetchAndApplyMultiRoadCandidates]);
+
   const handleRowClick = (row) => {
     const rowId = getRowSelectionId(row);
 
@@ -2568,31 +2627,7 @@ const dssIndexOfLast =
     if (!isMultiSelectMode && rowId != null && String(rowId) === String(selectedRoadId)) return;
 
     if (isMultiSelectMode) {
-      if (!rowId) return;
-      setSelectedRoadIds((prev) => {
-        const idStr = String(rowId);
-        const alreadySelected = prev.includes(idStr);
-        // Capped at 2 roads (a patch spanning more than one intersection
-        // isn't supported yet) — block a 3rd pick with an explanation
-        // rather than silently accepting it or letting the selection grow
-        // unbounded. Deselecting either road frees the slot back up.
-        if (!alreadySelected && isFieldTaskMode && prev.length >= 2) {
-          mapRef.current?.showFeatureNotice?.({
-            feature: "Chainage",
-            message: "You can select at most 2 connected roads for a patch. Deselect one first to pick a different road.",
-            dedupeKey: `multi-road-cap|${Date.now()}`,
-            autoDismissMs: 4000,
-          });
-          return prev;
-        }
-        const next = alreadySelected
-          ? prev.filter((id) => id !== idStr)
-          : [...prev, idStr];
-        if (isFieldTaskMode && next.length) {
-          fetchAndApplyMultiRoadCandidates(next);
-        }
-        return next;
-      });
+      toggleRoadSelection(rowId);
       return;
     }
 
@@ -3887,6 +3922,7 @@ const dssIndexOfLast =
           specializedColumnFilters={specializedColumnFilters} // Add this for legend filtering
           selectedZone={selectedZone} // ⭐ NEW: Pass zone selection to MapContainer
           selectedWard={selectedWard} // ⭐ NEW: Pass ward selection to MapContainer
+          onToggleRoadSelection={toggleRoadSelection} //chainage
         />
 
         {/* ⭐ TOOLBAR — updated */}
@@ -4220,6 +4256,20 @@ const dssIndexOfLast =
               >
                 Clear
               </button>
+              {mode === "CHAINAGE" && isMultiSelectMode && selectedRoadIds.length > 0 && (
+                // Auto-fit only happens once per multi-road Chainage
+                // selection (see MapContainer's AUTO-ZOOM effect) so manual
+                // pan/zoom isn't repeatedly overridden as more roads get
+                // added — this is the explicit escape hatch to re-fit on
+                // demand instead. //chainage
+                <button
+                  className="table-multi-btn"
+                  onClick={() => mapRef.current?.refitToSelectedRoads?.()}
+                  title="Re-fit the map to the currently selected roads"
+                >
+                  Zoom to Selected
+                </button>
+              )}
               <button
                 className="table-maximize-btn"
                 // Add this debugging line to your maximize button onClick
