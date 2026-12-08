@@ -1177,6 +1177,7 @@ const MapLegend = ({
       {/* Content */}
       {!minimized && (
         <div
+          className="legend-scroll"
           style={{
             padding: "12px",
             overflowY: "auto",
