@@ -21,6 +21,8 @@ import tileRoutes, { startTileCacheEvictionSchedule } from "./routes/tiles.js";
 import telemetryRoutes from "./routes/telemetry.js";
 import layerCatalogRoutes from "./routes/layerCatalog.js";
 import { layerCatalog } from "./services/layerCatalog.js";
+import { ruleCounts } from "./services/ruleCounts.js";
+import { citySchemaMap } from "./config/cityConfig.js";
 import wfsCacheRoutes, { startWfsCacheEvictionSchedule } from "./routes/wfsCache.js";
 import { startCacheWarmer } from "./services/cacheWarmer.js";
 import { startMetricsSampler, getCurrentMetrics } from "./services/metricsSampler.js";
@@ -251,7 +253,16 @@ if (isSingletonWorker) {
   // that accumulated while the server was down
   runActiveTokensExpiryCheck().catch(err => console.error('Initial expiry check failed:', err));
   startCacheWarmer();
-  layerCatalog.warm().catch(() => {}); // never blocks or fails start-up
+  // Keep whole-layer legend counts warm (10 min cache, refreshed every 9); never blocks or fails start-up.
+  const prewarmRuleCounts = async () => {
+    try {
+      const all = [];
+      for (const city of Object.keys(citySchemaMap)) all.push(...(await layerCatalog.getCatalog(city)).layers);
+      await ruleCounts.prewarm(all);
+    } catch { /* best effort */ }
+  };
+  layerCatalog.warm().catch(() => {}).then(prewarmRuleCounts);
+  setInterval(prewarmRuleCounts, 9 * 60 * 1000).unref();
 }
 startMetricsSampler();
 // Per-worker, NOT gated by isSingletonWorker: hit_count/last_accessed_at
