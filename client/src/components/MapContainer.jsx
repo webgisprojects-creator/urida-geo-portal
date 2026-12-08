@@ -3377,7 +3377,9 @@ const MapContainer = forwardRef(({
           source: makeTileWmsSource({
             layerName: normalizedName,
             workspace: getWorkspaceFromLayerName(normalizedName, "Road_Network"),
-            cacheable: id !== "Kanpur_LCLU_Bus_Stop_Point",
+            // GWC answers 400 "Problem communicating with GeoServer" for the renamed
+            // Kanpur culvert layer (plain WMS works), so it skips the GWC cache.
+            cacheable: id !== "Kanpur_LCLU_Bus_Stop_Point" && id !== "Kanpur_LCLU_Bridge_Culvert",
           }),
         });
         lcluLayers[id].setZIndex(55);
