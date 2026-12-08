@@ -316,7 +316,8 @@ export const endSession = async (token, status) => {
 // Replaces the token of a session that is in use, once it is old enough. Returns
 // { token, lifetimeMs }, or null if nothing had to change.
 export const rotateSession = async (token, claims) => {
-  if (!token || !claims?.iat || Date.now() - claims.iat * 1000 < ROTATE_AFTER_MS) return null;
+  if (!token || !claims?.iat) return null;
+  const due = Date.now() - claims.iat * 1000 >= ROTATE_AFTER_MS;
   await ensureActiveTokensTable();
   const oldHash = hashToken(token);
   // Replaced tokens are remembered until they could no longer be presented, so
@@ -326,13 +327,38 @@ export const rotateSession = async (token, claims) => {
     [TOKEN_TTL_MS]
   );
   // Taken with one statement: of several requests arriving together, one wins.
-  const { rows } = await pool.query(
-    `UPDATE active_tokens
-        SET status = 'rotated', expires_at = now() + $2 * interval '1 millisecond', last_activity_time = now()
-      WHERE token_hash = $1 AND status = 'active'
-      RETURNING user_id, issued_at, ip_address, user_agent`,
-    [oldHash, ROTATION_OVERLAP_MS]
-  );
+  let rows = [];
+  if (due) {
+    ({ rows } = await pool.query(
+      `UPDATE active_tokens
+          SET status = 'rotated', expires_at = now() + $2 * interval '1 millisecond', last_activity_time = now()
+        WHERE token_hash = $1 AND status = 'active'
+        RETURNING user_id, issued_at, ip_address, user_agent`,
+      [oldHash, ROTATION_OVERLAP_MS]
+    ));
+  }
+  // The reply carrying the new token may never have reached the browser (a poor
+  // or changing network). If nobody has used the new token yet, the holder of the
+  // replaced one is that browser: give it a fresh token instead of signing it out.
+  // (o.expires_at minus the overlap is the moment the token was replaced.) Requests
+  // arriving within 3 s of it were sent before the browser could have the new token:
+  // they are just let through, so renewals arriving together still give one token. This also
+  // runs for a young token: two renewals arriving together can leave the browser
+  // holding a replaced token, which must be swapped again, not left to expire.
+  if (!rows[0]) {
+    ({ rows } = await pool.query(
+      `UPDATE active_tokens n
+          SET status = 'rotated', expires_at = now() + $2 * interval '1 millisecond'
+         FROM active_tokens o
+        WHERE o.token_hash = $1 AND o.status = 'rotated'
+          AND n.user_id = o.user_id AND n.issued_at = o.issued_at AND n.status = 'active'
+          AND n.last_activity_time < o.expires_at - $2 * interval '1 millisecond' + interval '3 seconds'
+          AND now() > o.expires_at - $2 * interval '1 millisecond' + interval '3 seconds'
+        RETURNING n.token_hash, n.user_id, n.issued_at, n.ip_address, n.user_agent`,
+      [oldHash, ROTATION_OVERLAP_MS]
+    ));
+    if (rows[0]) sessionCache.delete(rows[0].token_hash);
+  }
   sessionCache.delete(oldHash);
   const row = rows[0];
   if (!row) return null;
@@ -352,9 +378,10 @@ export const rotateSession = async (token, claims) => {
       userAgent: row.user_agent,
     });
     // Copied inside the database: a JavaScript date would drop the microseconds,
-    // and the two rows must have exactly the same sign-in time.
+    // and the two rows must have exactly the same sign-in time. The activity time
+    // also comes from the database clock, which the recovery check compares it with.
     await pool.query(
-      `UPDATE active_tokens n SET issued_at = o.issued_at
+      `UPDATE active_tokens n SET issued_at = o.issued_at, last_activity_time = now()
          FROM active_tokens o WHERE n.token_hash = $1 AND o.token_hash = $2`,
       [hashToken(next), oldHash]
     );

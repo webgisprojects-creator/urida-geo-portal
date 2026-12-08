@@ -489,7 +489,7 @@ export const login = async (req, res) => {
       expiresAt: new Date(issuedAt.getTime() + lifetimeMs),
       ip: getClientIp(req),
       userAgent: String(req.headers['user-agent'] || ''),
-    }, isFieldTaskAccount ? null : MAX_SESSIONS_PER_USER);
+    }, isFieldTaskAccount || payload.role === 'admin' ? null : MAX_SESSIONS_PER_USER);
     res.cookie(cookieName, token, buildCookieOptions(req, lifetimeMs));
     logEvent('login', user.username, { ip: req.ip, mustChangePassword });
     return res.json({ success: true, role: payload.role, city: payload.city, mustChangePassword, user: payload });
