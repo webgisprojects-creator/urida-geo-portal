@@ -20,7 +20,7 @@ import ChartPanel from "../components/ChartPanel";
 import { cityConfig } from "../assets/configs/cityConfig.js";
 import { useLcluLayers } from "../utils/layerCatalog";
 import { getGeoserverBase } from "../utils/geoserverBase";
-import { isChainageAvailable } from "../utils/chainageAvailability"; //chainage
+import { fetchChainageStatus, chainageUnavailableMessage } from "../utils/chainageAvailability"; //chainage
 import { isStreetViewAvailable, streetViewUnavailableMessage } from "../utils/streetViewAvailability";
 import {
   resolveDssModule,
@@ -691,6 +691,24 @@ const DashboardPage = () => {
       return "CHAINAGE";
     });
   }; //chainage
+
+  // Deep link (?mode=CHAINAGE) to a city whose chainage is not ready: say so
+  // once and stay on the normal map. A failed check falls back to the static config.
+  useEffect(() => {
+    if (!city || new URLSearchParams(location.search).get("mode") !== "CHAINAGE") return undefined;
+    let dead = false;
+    fetchChainageStatus(city).then((st) => {
+      if (dead || st.available) return;
+      setMode((m) => (m === "CHAINAGE" ? "DASHBOARD" : m));
+      mapRef.current?.showFeatureNotice?.({
+        feature: "Chainage",
+        message: chainageUnavailableMessage(city, st.reason),
+        dedupeKey: `${city}|chainage-deeplink-unavailable`,
+      });
+    });
+    return () => { dead = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [city]);
 
   // DSS mode: a plain in-place Dashboard toggle, same shape as Chainage's
   // above but with no restrictedMode/role gating and no road-layer guard —
@@ -3903,7 +3921,7 @@ const dssIndexOfLast =
           primaryWard={isFieldTaskMode ? urlWard : null}
           onChainageToggle={handleChainageToggle} //chainage
           chainageActive={mode === "CHAINAGE"} //chainage
-          chainageDisabled={!hasVisibleRoadLayer || !isChainageAvailable(city)} //chainage
+          chainageDisabled={!hasVisibleRoadLayer} //chainage
           showRoadNetworkPanel={showRoadNetworkPanel} // ⭐ Pass state
           //s1
           // onToggleRoadNetworkPanel={setShowRoadNetworkPanel} // ⭐ Pass setter
