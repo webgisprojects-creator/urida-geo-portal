@@ -3,7 +3,8 @@ import React, { useMemo, useState, useEffect } from "react";
 import { cityConfig } from "../assets/configs/cityConfig";
 import { getLcluInfo } from "../utils/layerCatalog";
 import { buildRuleRows, formatUnmatchedNote } from "../utils/legendCounts";
-import { chainageCityConfig } from "../assets/configs/chainageCityConfig";
+import { useChainageStatus } from "../utils/chainageAvailability";
+import { getChainageCityConfig } from "../utils/chainageConfig";
 import bankIcon from "../assets/Amenities_Icons/bank_1.png";
 import busIcon from "../assets/Amenities_Icons/bus.png";
 import graveyardIcon from "../assets/Amenities_Icons/graveyard.png";
@@ -752,11 +753,12 @@ const MapLegend = ({
     }
   };
 
+  const { status: chainageStatus } = useChainageStatus(city);
   const legendItems = useMemo(() => {
     const items = [];
     const cityKey = city?.toLowerCase();
     const cfg = cityConfig[cityKey] || {};
-    const chainageCfg = chainageCityConfig[cityKey] || null;
+    const chainageCfg = getChainageCityConfig(cityKey, chainageStatus);
 
     if (cfg.zoneLayer) {
       items.push({
@@ -1065,7 +1067,7 @@ const MapLegend = ({
     }
 
     return items;
-  }, [city, mode, hasSelectedChainageRoad, layerVisibility, roadFilter, lcluInfo]);
+  }, [city, mode, hasSelectedChainageRoad, layerVisibility, roadFilter, lcluInfo, chainageStatus]);
 
   // Road-analysis overlays (Analysis tab): {id: {label, color, count}} fed
   // by MapContainer once each overlay's features load.

@@ -29,7 +29,8 @@ import { attachMapLoadingTracker } from "../utils/mapLoadingTracker";
 import { getIsLowBandwidth } from "../utils/networkStatus";
 import MapNavigation from "./MapNavigation"; // ⭐ NEW: Google Maps style navigation suite
 import TextStyle from "ol/style/Text";//chainage
-import { chainageCityConfig } from "../assets/configs/chainageCityConfig";//chainage
+import { useChainageStatus, chainageUnavailableMessage } from "../utils/chainageAvailability";//chainage
+import { getChainageCityConfig, chainageFeatureBlocked } from "../utils/chainageConfig";//chainage
 import { useLocation } from "react-router-dom";//chainage
 
 // Import Icons
@@ -1627,7 +1628,8 @@ const MapContainer = forwardRef(({
     );
   };
 
-  const cfg1 = chainageCityConfig[city?.toLowerCase()];//chainage
+  const { status: chainageStatus } = useChainageStatus(city);//chainage
+  const cfg1 = useMemo(() => getChainageCityConfig(city, chainageStatus), [city, chainageStatus]);//chainage
   const [featureNotice, setFeatureNotice] = useState(null);
   const featureNoticeKeysRef = useRef(new Set());
 
@@ -8455,6 +8457,14 @@ const MapContainer = forwardRef(({
   // single-road form already uses, just once per road instead of once
   // total. Exposed to Dashboard via the ref (see useImperativeHandle).
   const handleCreateMultiRoadPatchRequest = useCallback(async (roadInfos) => {//chainage
+    if (chainageFeatureBlocked(city, chainageStatus, "patches")) {
+      showFeatureNotice({
+        feature: "Chainage",
+        message: chainageUnavailableMessage(city, chainageStatus.reason),
+        dedupeKey: `${city}|patches-unavailable|${Math.floor(Date.now() / 4000)}`,
+      });
+      return;
+    }
     const roads = Array.isArray(roadInfos) ? roadInfos : [];
     if (roads.length < 2) {
       showFeatureNotice({
@@ -8578,7 +8588,7 @@ const MapContainer = forwardRef(({
         autoDismissMs: 4500,
       });
     }
-  }, [city, showFeatureNotice]);//chainage
+  }, [city, chainageStatus, showFeatureNotice]);//chainage
   handleCreateMultiRoadPatchRequestRef.current = handleCreateMultiRoadPatchRequest; //chainage
 
   // Step 2: confirmed — same DB write as the single-road flow
@@ -9648,6 +9658,14 @@ const MapContainer = forwardRef(({
   //chainage
   const handleSubmitProjectPatches = async () => {
     try {
+      if (chainageFeatureBlocked(city, chainageStatus, "projects")) {
+        showFeatureNotice({
+          feature: "Chainage",
+          message: chainageUnavailableMessage(city, chainageStatus.reason),
+          dedupeKey: `${city}|projects-unavailable|${Math.floor(Date.now() / 4000)}`,
+        });
+        return;
+      }
       if (!projectId || !userId) {
         alert("Missing project_id or user_id");
         return;
@@ -10401,7 +10419,17 @@ const MapContainer = forwardRef(({
               <div className="patch-action-buttons">
                 <button
                   className="patch-action-btn patch-action-btn--create"
-                  onClick={() => setShowCreateChainageForm((v) => !v)}
+                  onClick={() => {
+                    if (chainageFeatureBlocked(city, chainageStatus, "patches")) {
+                      showFeatureNotice({
+                        feature: "Chainage",
+                        message: chainageUnavailableMessage(city, chainageStatus.reason),
+                        dedupeKey: `${city}|patches-unavailable|${Math.floor(Date.now() / 4000)}`,
+                      });
+                      return;
+                    }
+                    setShowCreateChainageForm((v) => !v);
+                  }}
                 >
                   {showCreateChainageForm ? "Close Create Patch" : "Create Patch"}
                 </button>
