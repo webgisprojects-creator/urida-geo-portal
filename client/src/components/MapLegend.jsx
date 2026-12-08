@@ -2,6 +2,7 @@
 import React, { useMemo, useState, useEffect } from "react";
 import { cityConfig } from "../assets/configs/cityConfig";
 import { getLcluInfo } from "../utils/layerCatalog";
+import { buildRuleRows, formatUnmatchedNote } from "../utils/legendCounts";
 import { chainageCityConfig } from "../assets/configs/chainageCityConfig";
 import bankIcon from "../assets/Amenities_Icons/bank_1.png";
 import busIcon from "../assets/Amenities_Icons/bus.png";
@@ -98,9 +99,11 @@ const getLcluIcon = (id, keyById) => {
 
 // One AMRUT/LCLU legend row. A layer drawn from GeoServer's own style (no built-in icon) whose style has
 // several rules (e.g. the ULU land-use classes) gets an open/close list of those classes, read from GeoServer.
-const LcluLegendEntry = ({ item, icon, count }) => {
+const LcluLegendEntry = ({ item, icon, count, city }) => {
   const [rules, setRules] = useState([]);
   const [open, setOpen] = useState(true);
+  const [ruleCounts, setRuleCounts] = useState(null);
+  const [countsDone, setCountsDone] = useState(false);
   useEffect(() => {
     if (icon || !item.layer) { setRules([]); return undefined; }
     let alive = true;
@@ -128,6 +131,19 @@ const LcluLegendEntry = ({ item, icon, count }) => {
     )}${item.style ? `&STYLE=${encodeURIComponent(item.style)}` : ""}&LEGEND_OPTIONS=forceLabels:off`
     : "";
   const hasRules = rules.length > 1;
+  useEffect(() => {
+    if (!hasRules || !open || !item.layer || !city) return undefined;
+    const ctrl = new AbortController();
+    // Whole-layer (city) totals: one request per open, no bbox (server caches it).
+    fetch(`/api/layer-catalog/${encodeURIComponent(String(city).toLowerCase())}/rule-counts?layer=${encodeURIComponent(item.layer)}`, { signal: ctrl.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => { if (!ctrl.signal.aborted) { setRuleCounts(json && json.attribute ? json : null); setCountsDone(true); } })
+      .catch(() => { if (!ctrl.signal.aborted) { setRuleCounts(null); setCountsDone(true); } });
+    return () => ctrl.abort();
+  }, [hasRules, open, item.layer, city]);
+  const { rows, hasCounts } = useMemo(() => buildRuleRows(rules, ruleCounts), [rules, ruleCounts]);
+  const unmatchedNote = hasCounts ? formatUnmatchedNote(ruleCounts) : "";
+  const fmt = (n) => Number(n).toLocaleString("en-IN");
   return (
     <div
       style={{
@@ -158,23 +174,37 @@ const LcluLegendEntry = ({ item, icon, count }) => {
         ) : null}
         <div style={{ display: "flex", justifyContent: "space-between", flex: 1, fontSize: "12px", color: "#1e2b3a" }}>
           <span>{item.label}{hasRules ? ` (${rules.length})` : ""}</span>
-          <span style={{ fontWeight: 600 }}>{count === null ? "—" : count}</span>
+          <span style={{ fontWeight: 600 }}>{hasRules && hasCounts ? <span title="city total">{fmt(ruleCounts.total)}</span> : count === null ? "—" : count}</span>
         </div>
         {hasRules && <span style={{ fontSize: "10px", color: "#1e2b3a" }}>{open ? "▲" : "▼"}</span>}
       </div>
       {hasRules && open && (
         <div style={{ display: "flex", flexDirection: "column", gap: "3px", marginTop: "6px", paddingLeft: "6px" }}>
-          {rules.map((rule) => (
-            <div key={rule.label} style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "11px", color: "#1e2b3a" }}>
+          {rows.map((rule) => (
+            <div
+              key={rule.label}
+              title={hasCounts ? `${rule.label}: ${fmt(rule.count)}` : rule.label}
+              style={{ position: "relative", display: "flex", alignItems: "center", gap: "8px", fontSize: "11px", color: "#1e2b3a", opacity: rule.empty ? 0.45 : 1, padding: "1px 0" }}
+            >
+              {hasCounts && (
+                <span
+                  aria-hidden="true"
+                  style={{ position: "absolute", left: 0, bottom: 0, height: "2px", width: `${rule.pct}%`, background: rule.color, borderRadius: "1px", transition: "width 0.3s" }}
+                />
+              )}
               <img
                 src={rule.iconUrl}
                 alt=""
                 style={{ width: "16px", height: "16px", objectFit: "contain", background: rule.color, borderRadius: "2px" }}
                 onError={(e) => { if (e.currentTarget) e.currentTarget.style.display = "none"; }}
               />
-              <span>{rule.label}</span>
+              <span style={{ flex: 1 }}>{rule.label}</span>
+              {hasCounts ? <span style={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>{fmt(rule.count)}</span> : !countsDone && <span style={{ color: "#6b7785", fontSize: "10px" }}>counting...</span>}
             </div>
           ))}
+          {unmatchedNote && (
+            <div title={unmatchedNote} style={{ fontSize: "10px", color: "#6b7785", marginTop: "2px" }}>{unmatchedNote}</div>
+          )}
         </div>
       )}
     </div>
@@ -1147,6 +1177,7 @@ const MapLegend = ({
       {/* Content */}
       {!minimized && (
         <div
+          className="legend-scroll"
           style={{
             padding: "12px",
             overflowY: "auto",
@@ -1381,7 +1412,7 @@ const MapLegend = ({
                     if (!item) return null;
                     const icon = getLcluIcon(item.id, lcluInfo?.keyById);
                     const count = typeof lcluCounts?.[item.id] === "number" ? lcluCounts[item.id] : null;
-                    return <LcluLegendEntry key={item.id} item={item} icon={icon} count={count} />;
+                    return <LcluLegendEntry key={item.id} item={item} icon={icon} count={count} city={city} />;
                   })}
                 </div>
               </div>

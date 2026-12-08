@@ -1121,6 +1121,10 @@ const cityViews = {
 const LCLU_UNCACHEABLE = new Set(["bus_stop", "bridge_culvert", "Kanpur_LCLU_Bus_Stop_Point", "Kanpur_LCLU_Bridge_Culvert"]);
 // Catalog layers go client-side only when they already have an icon; the rest stay GeoServer-styled tiles.
 const isLcluVector = (id, info) => !!getLcluIcon(id, info.keyById) && (info.source !== "catalog" || info.geometryById[id] === "point");
+// The transparency slider fades only areal fills (catalog polygons such as land use); points and lines stay opaque.
+// Config (non-catalog) layers keep the old behaviour: all fade.
+const lcluFadeable = (id, info) => info.source !== "catalog" || info.geometryById[id] === "polygon";
+
 const buildLcluLayers = (info, isDark, layerVisibility, lcluOpacity) => {
   const lcluLayers = {};
   info.ids.forEach((id) => {
@@ -1136,7 +1140,7 @@ const buildLcluLayers = (info, isDark, layerVisibility, lcluOpacity) => {
         lcluLayers[id] = new VectorLayer({
           title: `LCLU: ${id}`,
           visible: !!layerVisibility?.lclu?.[id],
-          opacity: Number.isFinite(lcluOpacity) ? lcluOpacity : 1,
+          opacity: lcluFadeable(id, info) && Number.isFinite(lcluOpacity) ? lcluOpacity : 1,
           source,
           style: createAmenityStyle(id, isDark, info.keyById),
           declutter: false,
@@ -1150,7 +1154,7 @@ const buildLcluLayers = (info, isDark, layerVisibility, lcluOpacity) => {
         lcluLayers[id] = new TileLayer({
           title: `LCLU: ${id}`,
           visible: !!layerVisibility?.lclu?.[id],
-          opacity: Number.isFinite(lcluOpacity) ? lcluOpacity : 1,
+          opacity: lcluFadeable(id, info) && Number.isFinite(lcluOpacity) ? lcluOpacity : 1,
           // Routed through GWC + the local tile cache like every other
           // static/non-CQL-filtered overlay (see makeTileWmsSource) instead
           // of a raw direct-to-GeoServer TileWMS with a permanent cache-buster
@@ -1166,9 +1170,11 @@ const buildLcluLayers = (info, isDark, layerVisibility, lcluOpacity) => {
             cacheable: !LCLU_UNCACHEABLE.has(info.keyById[id] || id),
           }),
         });
-        lcluLayers[id].setZIndex(55);
+        // Areal fills (catalog polygons) sit behind roads/lines/points, above the basemap; lines/unknown/config stay at 55.
+        lcluLayers[id].setZIndex(info.source === "catalog" && info.geometryById[id] === "polygon" ? 10 : 55);
       }
     });
+  Object.entries(lcluLayers).forEach(([id, layer]) => layer.set("fadeable", lcluFadeable(id, info)));
   return lcluLayers;
 };
 
@@ -7148,7 +7154,7 @@ const MapContainer = forwardRef(({
   // sync logic per tick.
   useEffect(() => {
     Object.values(lcluLayersRef.current || {}).forEach((layer) => {
-      layer.setOpacity(Number.isFinite(lcluOpacity) ? lcluOpacity : 1);
+      layer.setOpacity(layer.get("fadeable") !== false && Number.isFinite(lcluOpacity) ? lcluOpacity : 1);
     });
   }, [lcluOpacity]);
 

@@ -160,8 +160,10 @@ const Sidebar = ({
     }, [layerVisibility]);
 
     const isLcluActive = useMemo(
-        () => lcluClassifications.some((id) => layerVisibility?.lclu?.[id]),
-        [layerVisibility, lcluClassifications]
+        // The slider fades only areal fills (catalog polygons); config layers keep the old rule.
+        () => lcluClassifications.some((id) => layerVisibility?.lclu?.[id]
+            && (lcluResolved.source !== "catalog" || lcluResolved.geometryById?.[id] === "polygon")),
+        [layerVisibility, lcluClassifications, lcluResolved]
     );
 
     const sidebarClassName = [
