@@ -1253,6 +1253,7 @@ const MapContainer = forwardRef(({
   const overlayRef = useRef(null);
   const popupRequestIdRef = useRef(0);
   const popupFeatureInfoAbortRef = useRef(null);
+  const specialHighlightRef = useRef(null); // outline of the clicked drain / other specialized feature
   const lastPopupWasRoadRef = useRef(false);
   const onPopupClosedRef = useRef(onPopupClosed);
   const onRoadSelectedRef = useRef(onRoadSelected);
@@ -4114,6 +4115,12 @@ const MapContainer = forwardRef(({
       const featureInfoController = new AbortController();
       popupFeatureInfoAbortRef.current = featureInfoController;
 
+      // Each click starts without the outline of the previous specialized feature.
+      if (specialHighlightRef.current) {
+        map.removeLayer(specialHighlightRef.current);
+        specialHighlightRef.current = null;
+      }
+
       // 1. Check for Vector Features (e.g. Highlighted Road, Draw Layer)
       let vectorFeature = null;
       let vectorLayerTitle = null;
@@ -4141,6 +4148,7 @@ const MapContainer = forwardRef(({
         // hit-test ahead of the actual road underneath it, since these
         // polygons cover virtually the entire visible map.
         if (title === "Zone Boundary" || title === "Ward Boundary") return;
+        if (layerId === "specialHighlight") return; // our own outline is not a click target
         vectorFeature = feature;
         vectorLayerTitle = title || "Feature";
         vectorIsRoad = layer === selectedRoadLayerRef.current;
@@ -4351,7 +4359,7 @@ const MapContainer = forwardRef(({
 
         Object.values(specializedLayersRef.current).forEach((layer) => {
           if (layer.getVisible()) {
-            candidates.push({ layer, isRoad: false });
+            candidates.push({ layer, isRoad: false, special: true });
           }
         });
       }
@@ -4359,6 +4367,7 @@ const MapContainer = forwardRef(({
       let foundFeature = null;
       let foundTitle = "";
       let foundIsRoad = false;
+      let foundIsSpecial = false;
 
       for (const candidate of candidates) {
         const source = candidate.layer.getSource();
@@ -4372,6 +4381,7 @@ const MapContainer = forwardRef(({
             foundFeature = cached.feature;
             foundTitle = layerTitle;
             foundIsRoad = candidate.isRoad;
+            foundIsSpecial = !!candidate.special;
             break;
           }
           continue;
@@ -4400,6 +4410,7 @@ const MapContainer = forwardRef(({
             foundFeature = data.features[0];
             foundTitle = candidate.layer.get("title");
             foundIsRoad = candidate.isRoad;
+            foundIsSpecial = !!candidate.special;
             featureInfoCacheRef.current.set(cacheKey, { ts: Date.now(), feature: foundFeature });
             break; // Stop at first match (topmost layer)
           }
@@ -4447,6 +4458,29 @@ const MapContainer = forwardRef(({
             const gId = gisIdKey ? roadProps[gisIdKey] : null;
             if (rId) clickedGeometriesCacheRef.current.set(String(rId), geom);
             if (gId) clickedGeometriesCacheRef.current.set(String(gId), geom);
+          }
+        }
+        // Drains and the other specialized layers are not roads, so the road
+        // highlight cannot draw them: outline the clicked feature on its own layer.
+        if (foundIsSpecial && foundFeature.geometry) {
+          const olFeat = toOlFeature(foundFeature, projection);
+          if (olFeat?.getGeometry?.()) {
+            const outline = new VectorLayer({
+              source: new VectorSource({ features: [olFeat] }),
+              style: new Style({
+                stroke: new Stroke({ color: "#FF6A00", width: 5 }),
+                fill: new Fill({ color: "rgba(255, 106, 0, 0.18)" }),
+                image: new CircleStyle({
+                  radius: 8,
+                  fill: new Fill({ color: "#FF6A00" }),
+                  stroke: new Stroke({ color: "#ffffff", width: 2 }),
+                }),
+              }),
+            });
+            outline.set("id", "specialHighlight");
+            outline.setZIndex(40000);
+            map.addLayer(outline);
+            specialHighlightRef.current = outline;
           }
         }
         await showPopup(
