@@ -1,6 +1,7 @@
 /* Dynamic map legend derived from visible layers and cityConfig metadata. */
 import React, { useMemo, useState, useEffect } from "react";
 import { cityConfig } from "../assets/configs/cityConfig";
+import { getLcluInfo } from "../utils/layerCatalog";
 import { chainageCityConfig } from "../assets/configs/chainageCityConfig";
 import bankIcon from "../assets/Amenities_Icons/bank_1.png";
 import busIcon from "../assets/Amenities_Icons/bus.png";
@@ -79,13 +80,20 @@ const LCLU_ICON_MAP = {
 // Same suffix-normalization as MapContainer's getLcluIcon: LCLU config ids
 // carry a per-city prefix (Kanpur_LCLU_Bus_Stop_Point, ...), the icon map
 // is keyed by the stable type suffix.
-const getLcluIcon = (id) => {
+const LCLU_KEY_ICON_MAP = {
+  bus_stop: lcluBusStopIcon,
+  communication_tower: lcluCommunicationIcon,
+  communication_point: lcluCommunicationIcon,
+  community_toilet: lcluCommunityToiletIcon,
+  fire_station: lcluFireStationIcon,
+};
+const getLcluIcon = (id, keyById) => {
   const suffix = String(id || "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_")
     .split("lclu_")
     .pop();
-  return LCLU_ICON_MAP[suffix] || null;
+  return LCLU_ICON_MAP[suffix] || LCLU_KEY_ICON_MAP[keyById?.[id]] || null;
 };
 
 // Component to fetch and render dynamic legend
@@ -557,7 +565,7 @@ const SectionTitle = ({ children }) => (
 
 const MapLegend = ({
   city, mode, hasSelectedChainageRoad, layerVisibility, roadFilter,
-  onApplyFilter, amenityCounts, otherCounts, utilityCounts, lcluCounts, extent, dssLegend,
+  onApplyFilter, amenityCounts, otherCounts, utilityCounts, lcluCounts, lcluInfo, extent, dssLegend,
   analysisLegend,
   zoneBoundaryColor, wardBoundaryColor, restrictedMode = false,
   specializedTableData, tableDataset, specializedColumnFilters // Add specializedColumnFilters
@@ -751,15 +759,16 @@ const MapLegend = ({
     if (layerVisibility?.lclu) {
       const cityPrefix = String(cfg.name || "").replace(/\s+/g, "_");
       const prefix = cityPrefix ? `${cityPrefix}_` : "";
+      const { layerNameById: lcluLayerNames, labelById: lcluLabels } = getLcluInfo(lcluInfo, cfg);
       Object.entries(layerVisibility.lclu).forEach(([key, visible]) => {
-        if (visible && Object.prototype.hasOwnProperty.call(cfg.LCLUClassifications || {}, key)) {
+        if (visible && Object.prototype.hasOwnProperty.call(lcluLayerNames, key)) {
           const shortKey = prefix && String(key).startsWith(prefix) ? String(key).slice(prefix.length) : key;
           items.push({
             id: key,
             // Sidebar renders these as "LCLU Bus Stop Point" — match that
             // instead of formatAmenityLabel's "Lclu Bus Stop Point".
-            label: formatAmenityLabel(shortKey).replace(/^Lclu\b/, "LCLU"),
-            layer: cfg.LCLUClassifications[key] || "",
+            label: lcluLabels[key] || formatAmenityLabel(shortKey).replace(/^Lclu\b/, "LCLU"),
+            layer: lcluLayerNames[key] || "",
             group: "lclu",
           });
         }
@@ -941,7 +950,7 @@ const MapLegend = ({
     }
 
     return items;
-  }, [city, mode, hasSelectedChainageRoad, layerVisibility, roadFilter]);
+  }, [city, mode, hasSelectedChainageRoad, layerVisibility, roadFilter, lcluInfo]);
 
   // Road-analysis overlays (Analysis tab): {id: {label, color, count}} fed
   // by MapContainer once each overlay's features load.
@@ -1285,7 +1294,7 @@ const MapLegend = ({
                 <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
                   {lcluItems.map((item) => {
                     if (!item) return null;
-                    const icon = getLcluIcon(item.id);
+                    const icon = getLcluIcon(item.id, lcluInfo?.keyById);
                     const count = typeof lcluCounts?.[item.id] === "number" ? lcluCounts[item.id] : null;
                     const legendUrl = item.layer
                       ? `${GEOSERVER_BASE}/wms?REQUEST=GetLegendGraphic&VERSION=1.0.0&FORMAT=image/png&WIDTH=20&HEIGHT=20&LAYER=${encodeURIComponent(
