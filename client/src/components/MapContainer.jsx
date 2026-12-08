@@ -1166,7 +1166,8 @@ const buildLcluLayers = (info, isDark, layerVisibility, lcluOpacity) => {
             cacheable: !LCLU_UNCACHEABLE.has(info.keyById[id] || id),
           }),
         });
-        lcluLayers[id].setZIndex(55);
+        // Areal fills (catalog polygons) sit behind roads/lines/points, above the basemap; lines/unknown/config stay at 55.
+        lcluLayers[id].setZIndex(info.source === "catalog" && info.geometryById[id] === "polygon" ? 10 : 55);
       }
     });
   return lcluLayers;
