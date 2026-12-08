@@ -19,6 +19,8 @@ import chainageRoutes from "./routes/chainage.js";//chainage
 import kmcRoutes from "./routes/kmc.js";
 import tileRoutes, { startTileCacheEvictionSchedule } from "./routes/tiles.js";
 import telemetryRoutes from "./routes/telemetry.js";
+import layerCatalogRoutes from "./routes/layerCatalog.js";
+import { layerCatalog } from "./services/layerCatalog.js";
 import wfsCacheRoutes, { startWfsCacheEvictionSchedule } from "./routes/wfsCache.js";
 import { startCacheWarmer } from "./services/cacheWarmer.js";
 import { startMetricsSampler, getCurrentMetrics } from "./services/metricsSampler.js";
@@ -189,6 +191,7 @@ app.use(kmcRoutes);
 app.use(tileRoutes);
 app.use(wfsCacheRoutes);
 app.use(telemetryRoutes);
+app.use(layerCatalogRoutes);
 app.use('/api', cityRoutes);
 
 // Live "what's happening right now" snapshot (event-loop lag, memory,
@@ -248,6 +251,7 @@ if (isSingletonWorker) {
   // that accumulated while the server was down
   runActiveTokensExpiryCheck().catch(err => console.error('Initial expiry check failed:', err));
   startCacheWarmer();
+  layerCatalog.warm().catch(() => {}); // never blocks or fails start-up
 }
 startMetricsSampler();
 // Per-worker, NOT gated by isSingletonWorker: hit_count/last_accessed_at
