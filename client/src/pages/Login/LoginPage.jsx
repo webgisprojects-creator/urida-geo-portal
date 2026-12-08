@@ -394,11 +394,6 @@ export default function LoginPage() {
       <footer className="footer-native">
         <div className="rsac-orbit" aria-hidden="true">
           <img src={rsacMark} alt="" />
-          <span className="orbit-plane">
-            <span className="orbit-spin">
-              <span className="satellite" />
-            </span>
-          </span>
         </div>
         <p>
           <strong>Remote Sensing Applications Centre, Uttar Pradesh</strong>
