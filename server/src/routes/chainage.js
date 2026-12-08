@@ -103,16 +103,53 @@ export const chainageDbConfig = {
         segmentIdColumn: "segment_id",
     },
 };
+// Cities with no entry above are auto-discovered: chainage switches on by itself
+// once the DB tables and GeoServer layers exist (see services/chainageReadiness.js).
+const lastLogged = new Map();
+export const chainageReadiness = createChainageReadiness({
+    pool: pool1,
+    baseUrl: process.env.GEOSERVER_PROXY_TARGET || "http://localhost:8080/geoserver",
+    staticConfig: chainageDbConfig,
+    onError: (city, err) => {
+        const t = Date.now();
+        if (t - (lastLogged.get(city) || 0) < 60000) return;
+        lastLogged.set(city, t);
+        console.error(`chainage readiness check failed for ${city}:`, err?.message || err);
+    },
+});
+
+export const resolveChainageCfg = async (city) => (await chainageReadiness.resolveChainageCfg(city)).cfg || null;
+
+// Returns the cfg, or sends the response (400 unknown city / 503 not ready) and returns null.
+// `need` lists optional features a discovered city must have; static cities are never gated.
+async function loadCfg(res, city, feature, invalidMsg, need = []) {
+    const r = await chainageReadiness.resolveChainageCfg(city);
+    if (r.unknown) {
+        res.status(400).json({ error: invalidMsg });
+        return null;
+    }
+    if (!r.cfg || (r.discovered && need.some((k) => !r.features[k]))) {
+        sendFeatureUnavailable(res, city, feature);
+        return null;
+    }
+    return r.cfg;
+}
+
+router.get("/api/chainage-status/:city", verifyToken, async (req, res) => {
+    const city = authorizeCityAccess(req, res, req.params.city);
+    if (!city) return;
+    if (!Object.hasOwn(citySchemaMap, city)) return res.status(400).json({ error: "Invalid city" });
+    res.set("Cache-Control", "no-store");
+    res.json(chainageReadiness.publicStatus(await chainageReadiness.getStatus(city)));
+});
+
 router.get("/api/chainage/:city/:roadId", verifyToken, async (req, res) => {
     const city = authorizeCityAccess(req, res, req.params.city);
     if (!city) return;
     const roadId = String(req.params.roadId || "").trim();
 
-    const cfg = chainageDbConfig[city];
-
-    if (!cfg) {
-        return res.status(400).json({ error: "Unsupported city" });
-    }
+    const cfg = await loadCfg(res, city, "Chainage", "Unsupported city");
+    if (!cfg) return;
 
     if (!roadId) {
         return res.status(400).json({ error: "roadId is required" });
@@ -231,9 +268,8 @@ router.get("/api/patch-preview/:city/:roadId", verifyToken, async (req, res) => 
     const cityKey = authorizeCityAccess(req, res, req.params.city);
     if (!cityKey) return;
     const roadId = String(req.params.roadId || "").trim();
-    const cfg = chainageDbConfig[cityKey];
-
-    if (!cfg) return res.status(400).json({ error: "Invalid city" });
+    const cfg = await loadCfg(res, cityKey, "Chainage patch preview", "Invalid city");
+    if (!cfg) return;
     if (!roadId) return res.status(400).json({ error: "roadId is required" });
 
     const start = Number(req.query.start);
@@ -286,9 +322,8 @@ router.post("/api/create-patch", verifyToken, async (req, res) => {
 
     const cityKey = authorizeCityAccess(req, res, city);
     if (!cityKey) return;
-    const cfg = chainageDbConfig[cityKey];
-
-    if (!cfg) return res.status(400).json({ error: "Invalid city" });
+    const cfg = await loadCfg(res, cityKey, "Chainage patch creation", "Invalid city", ["patches"]);
+    if (!cfg) return;
 
     const start = Number(startPoint);
     const end = Number(endPoint);
@@ -398,8 +433,8 @@ router.get("/api/patches/:city/:roadId", verifyToken, async (req, res) => {
     if (!city) return;
     const roadId = String(req.params.roadId || "").trim();
 
-    const cfg = chainageDbConfig[city];
-    if (!cfg) return res.status(400).json({ error: "Invalid city" });
+    const cfg = await loadCfg(res, city, "Chainage patches", "Invalid city");
+    if (!cfg) return;
 
     try {
         const query = `
@@ -429,8 +464,8 @@ router.post("/api/patch-segments", verifyToken, async (req, res) => {
 
     const cityKey = authorizeCityAccess(req, res, city);
     if (!cityKey) return;
-    const cfg = chainageDbConfig[cityKey];
-    if (!cfg) return res.status(400).json({ error: "Invalid city" });
+    const cfg = await loadCfg(res, cityKey, "Chainage patch segments", "Invalid city");
+    if (!cfg) return;
 
     if (!patchIds || patchIds.length === 0) {
         return res.status(400).json({ error: "No patchIds provided" });
@@ -488,8 +523,8 @@ router.get("/api/chainage-search/:city", verifyToken, async (req, res) => {
     if (!city) return;
     const q = req.query.q || "";
 
-    const cfg = chainageDbConfig[city];
-    if (!cfg) return res.status(400).json({ error: "Invalid city" });
+    const cfg = await loadCfg(res, city, "Chainage search", "Invalid city");
+    if (!cfg) return;
 
     try {
         const query = `
@@ -529,11 +564,8 @@ router.post("/api/map-project-patches", verifyToken, async (req, res) => {
 
     const cityKey = authorizeCityAccess(req, res, city);
     if (!cityKey) return;
-    const cfg = chainageDbConfig[cityKey];
-
-    if (!cfg) {
-        return res.status(400).json({ error: "Invalid city" });
-    }
+    const cfg = await loadCfg(res, cityKey, "Project patch mapping", "Invalid city", ["patches","projects"]);
+    if (!cfg) return;
 
     if (!project_id || !user_id || !patchIds || patchIds.length === 0) {
         return res.status(400).json({ error: "Missing required fields" });
@@ -582,11 +614,8 @@ router.post("/api/grouped-patches-by-selection", verifyToken, async (req, res) =
 
     const cityKey = authorizeCityAccess(req, res, city);
     if (!cityKey) return;
-    const cfg = chainageDbConfig[cityKey];
-
-    if (!cfg) {
-        return res.status(400).json({ error: "Invalid city" });
-    }
+    const cfg = await loadCfg(res, cityKey, "Grouped patches", "Invalid city", ["patches","projects"]);
+    if (!cfg) return;
 
     if (!project_id || !patchIds || patchIds.length === 0) {
         return res.status(400).json({ error: "Missing project_id or patchIds" });
