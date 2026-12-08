@@ -1,6 +1,7 @@
 // src/components/Sidebar.jsx
 /* Sidebar UI for layer toggles, road classifications, and analysis options. */
 import React, { useMemo, useState } from "react";
+import { getLcluInfo } from "../utils/layerCatalog";
 import { cityConfig } from "../assets/configs/cityConfig";
 import DrainFilter from "./DrainFilter";
 
@@ -75,6 +76,7 @@ const Sidebar = ({
     onLayerToggle,
     layerVisibility = {},
     lcluOpacity = 1,
+    lcluInfo = null,
     onLcluOpacityChange = null,
     tableVisible = false,
     tableMinimized = false,
@@ -83,14 +85,17 @@ const Sidebar = ({
     layerColors = {},
     onClose,
 }) => {
-    const [activeTab, setActiveTab] = useState("amenities");
+    const [tabState, setActiveTab] = useState("amenities");
     const normalizedCity = String(city || "").toLowerCase().trim();
     const cityData = useMemo(() => cityConfig[normalizedCity] || {}, [normalizedCity]);
 
     const amenities = useMemo(() => Object.keys(cityData.amenities || {}), [cityData]);
     const others = useMemo(() => Object.keys(cityData.others || {}), [cityData]);
     const utilities = useMemo(() => Object.keys(cityData.utilities || {}), [cityData]);
-    const lcluClassifications = useMemo(() => Object.keys(cityData.LCLUClassifications || {}), [cityData]);
+    const lcluResolved = useMemo(() => getLcluInfo(lcluInfo, cityData), [lcluInfo, cityData]);
+    const lcluClassifications = lcluResolved.ids;
+    const showLcluTab = lcluClassifications.length > 0 || lcluResolved.source === "config";
+    const activeTab = tabState === "lclu" && !showLcluTab ? "amenities" : tabState;
     const classifications = useMemo(
         () => Object.keys(cityData.roadClassifications || {}),
         [cityData]
@@ -101,6 +106,7 @@ const Sidebar = ({
         [cityData]
     );
     const getLcluLabel = (key) => {
+        if (lcluResolved.labelById[key]) return lcluResolved.labelById[key];
         const prefix = cityPrefix ? `${cityPrefix}_` : "";
         const value = prefix && String(key).startsWith(prefix) ? String(key).slice(prefix.length) : key;
         return formatLabel(value);
@@ -154,8 +160,8 @@ const Sidebar = ({
     }, [layerVisibility]);
 
     const isLcluActive = useMemo(
-        () => Object.values(layerVisibility?.lclu || {}).some(Boolean),
-        [layerVisibility]
+        () => lcluClassifications.some((id) => layerVisibility?.lclu?.[id]),
+        [layerVisibility, lcluClassifications]
     );
 
     const sidebarClassName = [
@@ -201,14 +207,14 @@ const Sidebar = ({
                     <i className="fa-solid fa-layer-group others-icon"></i>
                     Others
                 </button>
-                <button
+                {showLcluTab && <button
                     type="button"
                     className={`sidebar-tab-btn ${activeTab === "lclu" ? "active" : ""}`}
                     onClick={() => setActiveTab("lclu")}
                 >
                     <i className="fa-solid fa-map lclu-icon"></i>
-                    LCLU
-                </button>
+                    {lcluResolved.heading || "LCLU"}
+                </button>}
                 <button
                     type="button"
                     className={`sidebar-tab-btn ${activeTab === "utility" ? "active" : ""}`}

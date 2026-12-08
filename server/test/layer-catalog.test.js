@@ -73,6 +73,7 @@ test('catalog success: groups, labels, ids, unassigned, allowed workspaces only'
   assert.deepEqual(layers.map((l) => [l.group, l.label]), [['amenity', 'Bus Stop'], ['amrut', 'Bridge & Culvert'], ['amrut', 'Bus Stop']]);
   const bc = layers.find((l) => l.combined);
   assert.equal(bc.id, 'amenities_kanpur_bridge_culvert_amrut');
+  assert.deepEqual(layers.map((l) => l.key), ['bus_stop', 'bridge_culvert', 'bus_stop']);
   assert.deepEqual([bc.geometry, bc.count, bc.hasData, bc.health], ['point', 3, true, 'ok']);
   assert.ok(warnings.includes('unassigned:Amenities:Bridge_AMRUT'));
   assert.deepEqual([...cat.getDiscoveredLayerSet()].filter((n) => !n.startsWith('Amenities:')), []);

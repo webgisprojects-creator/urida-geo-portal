@@ -140,7 +140,7 @@ export function createLayerCatalog({
         const label = humanizeLabel(c.thing);
         return {
           id: slug(l.layerName), layerName: l.layerName, workspace: l.workspace, name: l.name,
-          group: c.group, label, combined: label.includes(' & '), bbox: l.bbox, health: bboxHealth(l.bbox),
+          group: c.group, label, key: slug(label), combined: label.includes(' & '), bbox: l.bbox, health: bboxHealth(l.bbox),
           geometry: d.geometry, count: d.count, hasData: d.count === null ? null : d.count > 0,
         };
       }));

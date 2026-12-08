@@ -18,6 +18,7 @@ import SummaryTable from "../components/SummaryTable";
 import ChartPanel from "../components/ChartPanel";
 
 import { cityConfig } from "../assets/configs/cityConfig.js";
+import { useLcluLayers } from "../utils/layerCatalog";
 import { getGeoserverBase } from "../utils/geoserverBase";
 import { isChainageAvailable } from "../utils/chainageAvailability"; //chainage
 import { isStreetViewAvailable, streetViewUnavailableMessage } from "../utils/streetViewAvailability";
@@ -552,6 +553,7 @@ const DashboardPage = () => {
   const location = useLocation();
   const queryParams = new URLSearchParams(location.search);
   const city = (queryParams.get("city") || "Lucknow").toLowerCase();
+  const lcluInfo = useLcluLayers(city, cityConfig[city]);
 
   // A field-task deep link (KMC/iGile redirect) carries project_id/user_id
   // alongside mode=CHAINAGE — a plain manual "Chainage" button click never
@@ -3803,6 +3805,7 @@ const dssIndexOfLast =
           onLayerToggle={handleLayerToggle}
           layerVisibility={layerVisibility}
           lcluOpacity={lcluOpacity}
+          lcluInfo={lcluInfo}
           onLcluOpacityChange={setLcluOpacity}
           tableVisible={tableRows.length > 0 && !isTableMinimized}
           tableMinimized={isTableMinimized}
@@ -3848,6 +3851,7 @@ const dssIndexOfLast =
           baseMap={baseMap} // ⭐ Passed for adaptive colors
           layerVisibility={layerVisibility}
           lcluOpacity={lcluOpacity}
+          lcluInfo={lcluInfo}
           streetViewVisible={streetViewVisible}
           selectedRoadName={selectedRoad}
           roadFilter={roadFilter}

@@ -69,6 +69,7 @@ import Overlay from "ol/Overlay";
 import { drawWatermark } from "../utils/gisExport"; //chainage
 import rsacBanner from "../assets/Login/rsac_banner2.png"; //chainage
 import { getGeoserverBase } from "../utils/geoserverBase";
+import { getLcluInfo, lcluSig } from "../utils/layerCatalog";
 import { TILE_CACHE_BASE, getWorkspaceFromLayerName } from "../mapDelivery/cacheUrls";
 import {
   makeCachedXyzSource,
@@ -408,13 +409,20 @@ const LCLU_ICON_MAP = {
 // Jhansi_LCLU_ULU, ...) — reduce them to the stable type suffix before
 // looking up the icon. Layers without a mapped icon (ULU polygons,
 // Bridge_Culvert lines) keep their GeoServer-rendered WMS symbol.
-const getLcluIcon = (id) => {
+const LCLU_KEY_ICON_MAP = {
+  bus_stop: lcluBusStopIcon,
+  communication_tower: lcluCommunicationIcon,
+  communication_point: lcluCommunicationIcon,
+  community_toilet: lcluCommunityToiletIcon,
+  fire_station: lcluFireStationIcon,
+};
+const getLcluIcon = (id, keyById) => {
   const suffix = String(id || "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_")
     .split("lclu_")
     .pop();
-  return LCLU_ICON_MAP[suffix] || null;
+  return LCLU_ICON_MAP[suffix] || LCLU_KEY_ICON_MAP[keyById?.[id]] || null;
 };
 // Uniform icon sizing: every amenity/other icon renders at the ATM bank's
 // footprint (48px source image x 0.95 scale multiplier) instead of the old
@@ -895,7 +903,7 @@ const getSearchPinSvg = () => {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 };
 
-const createAmenityStyle = (id, isDark = false) => (feature, resolution) => {
+const createAmenityStyle = (id, isDark = false, keyById = null) => (feature, resolution) => {
   const type = getGeomType(feature);
   const key = `${id}:${type}:${isDark ? 'dark' : 'light'}`;
   const cached = AMENITY_STYLE_CACHE.get(key);
@@ -934,7 +942,7 @@ const createAmenityStyle = (id, isDark = false) => (feature, resolution) => {
 
   let style = null;
   if (type === "Point" || type === "MultiPoint") {
-    const iconSrc = AMENITY_ICON_MAP[id] || getLcluIcon(id) || defaultIcon;
+    const iconSrc = AMENITY_ICON_MAP[id] || getLcluIcon(id, keyById) || defaultIcon;
     const iconSize = getIconImgSize(id);
     const pinStyle = new Style({
       image: new Icon({
@@ -1110,12 +1118,67 @@ const cityViews = {
   default: { center: fromLonLat([80.9462, 26.8467]), zoom: 6 },
 };
 
+const LCLU_UNCACHEABLE = new Set(["bus_stop", "bridge_culvert", "Kanpur_LCLU_Bus_Stop_Point", "Kanpur_LCLU_Bridge_Culvert"]);
+// Catalog layers go client-side only when they already have an icon; the rest stay GeoServer-styled tiles.
+const isLcluVector = (id, info) => !!getLcluIcon(id, info.keyById) && (info.source !== "catalog" || info.geometryById[id] === "point");
+const buildLcluLayers = (info, isDark, layerVisibility, lcluOpacity) => {
+  const lcluLayers = {};
+  info.ids.forEach((id) => {
+      const layerName = info.layerNameById[id];
+      const normalizedName = normalizeLayerName(layerName);
+      if (!normalizedName) return;
+      if (isLcluVector(id, info)) {
+        // Point layer with a dedicated icon — render client-side exactly
+        // like the amenity layers (WFS features + pin/badge/icon style) so
+        // toggling it shows icon markers instead of GeoServer's generic
+        // point symbol, and so the legend can report a live feature count.
+        const source = new VectorSource(manualVectorSourceOptions());
+        lcluLayers[id] = new VectorLayer({
+          title: `LCLU: ${id}`,
+          visible: !!layerVisibility?.lclu?.[id],
+          opacity: Number.isFinite(lcluOpacity) ? lcluOpacity : 1,
+          source,
+          style: createAmenityStyle(id, isDark, info.keyById),
+          declutter: false,
+          renderMode: "image",
+          updateWhileAnimating: false,
+          updateWhileInteracting: false,
+        });
+        lcluLayers[id].set("legendColor", getAmenityColor(id, isDark));
+        lcluLayers[id].setZIndex(39994);
+      } else {
+        lcluLayers[id] = new TileLayer({
+          title: `LCLU: ${id}`,
+          visible: !!layerVisibility?.lclu?.[id],
+          opacity: Number.isFinite(lcluOpacity) ? lcluOpacity : 1,
+          // Routed through GWC + the local tile cache like every other
+          // static/non-CQL-filtered overlay (see makeTileWmsSource) instead
+          // of a raw direct-to-GeoServer TileWMS with a permanent cache-buster
+          // baked into its initial params — the visibility-toggle effect
+          // already calls updateParams({_t: Date.now()}) itself whenever this
+          // layer's LAYERS param actually changes, so a static initial
+          // construction doesn't lose any freshness.
+          source: makeTileWmsSource({
+            layerName: normalizedName,
+            workspace: getWorkspaceFromLayerName(normalizedName, "Road_Network"),
+            // GWC answers 400 "Problem communicating with GeoServer" for the renamed
+            // Kanpur culvert layer (plain WMS works), so it skips the GWC cache.
+            cacheable: !LCLU_UNCACHEABLE.has(info.keyById[id] || id),
+          }),
+        });
+        lcluLayers[id].setZIndex(55);
+      }
+    });
+  return lcluLayers;
+};
+
 const MapContainer = forwardRef(({
   city = "lucknow",
   showChainage,//chainage
   mode = "DASHBOARD",//chainage
   layerVisibility = {},
   lcluOpacity = 1,
+  lcluInfo = null,
   streetViewVisible,
   streetLightVisible = false,
   streetLightGeojson = null,
@@ -1311,6 +1374,10 @@ const MapContainer = forwardRef(({
   const otherLayersRef = useRef({});
   const utilityLayersRef = useRef({});
   const lcluLayersRef = useRef({});
+  const lcluSigValue = lcluSig(lcluInfo);
+  const lcluInfoRef = useRef(null);
+  const lcluBuiltSigRef = useRef(null);
+  lcluInfoRef.current = lcluInfo;
   const amenitiesGroupRef = useRef(null);
   const othersGroupRef = useRef(null);
   const utilityGroupRef = useRef(null);
@@ -3339,52 +3406,8 @@ const MapContainer = forwardRef(({
     roadClassLayersRef.current = roadClassLayers;
 
     const isDark = baseMap === "satellite" || baseMap === "toner";
-    const lcluLayers = {};
-    Object.entries(cfg.LCLUClassifications || {}).forEach(([id, layerName]) => {
-      const normalizedName = normalizeLayerName(layerName);
-      if (!normalizedName) return;
-      if (getLcluIcon(id)) {
-        // Point layer with a dedicated icon — render client-side exactly
-        // like the amenity layers (WFS features + pin/badge/icon style) so
-        // toggling it shows icon markers instead of GeoServer's generic
-        // point symbol, and so the legend can report a live feature count.
-        const source = new VectorSource(manualVectorSourceOptions());
-        lcluLayers[id] = new VectorLayer({
-          title: `LCLU: ${id}`,
-          visible: !!layerVisibility?.lclu?.[id],
-          opacity: Number.isFinite(lcluOpacity) ? lcluOpacity : 1,
-          source,
-          style: createAmenityStyle(id, isDark),
-          declutter: false,
-          renderMode: "image",
-          updateWhileAnimating: false,
-          updateWhileInteracting: false,
-        });
-        lcluLayers[id].set("legendColor", getAmenityColor(id, isDark));
-        lcluLayers[id].setZIndex(39994);
-      } else {
-        lcluLayers[id] = new TileLayer({
-          title: `LCLU: ${id}`,
-          visible: !!layerVisibility?.lclu?.[id],
-          opacity: Number.isFinite(lcluOpacity) ? lcluOpacity : 1,
-          // Routed through GWC + the local tile cache like every other
-          // static/non-CQL-filtered overlay (see makeTileWmsSource) instead
-          // of a raw direct-to-GeoServer TileWMS with a permanent cache-buster
-          // baked into its initial params — the visibility-toggle effect
-          // already calls updateParams({_t: Date.now()}) itself whenever this
-          // layer's LAYERS param actually changes, so a static initial
-          // construction doesn't lose any freshness.
-          source: makeTileWmsSource({
-            layerName: normalizedName,
-            workspace: getWorkspaceFromLayerName(normalizedName, "Road_Network"),
-            // GWC answers 400 "Problem communicating with GeoServer" for the renamed
-            // Kanpur culvert layer (plain WMS works), so it skips the GWC cache.
-            cacheable: id !== "Kanpur_LCLU_Bus_Stop_Point" && id !== "Kanpur_LCLU_Bridge_Culvert",
-          }),
-        });
-        lcluLayers[id].setZIndex(55);
-      }
-    });
+    const lcluLayers = buildLcluLayers(getLcluInfo(lcluInfoRef.current, cfg), isDark, layerVisibility, lcluOpacity);
+    lcluBuiltSigRef.current = lcluSig(lcluInfoRef.current);
     lcluLayersRef.current = lcluLayers;
 
     const amenityLayers = {};
@@ -4948,6 +4971,37 @@ const MapContainer = forwardRef(({
     };
   }, [city]);
 
+  // Catalog arrives after the map is built: swap only the LCLU layers, never the map.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || lcluBuiltSigRef.current === lcluSigValue) return;
+    lcluBuiltSigRef.current = lcluSigValue;
+    Object.values(lcluLayersRef.current || {}).forEach((l) => {
+      map.removeLayer(l);
+      l.getSource?.()?.clear?.();
+      l.dispose?.();
+    });
+    const cfg = cityConfig[(city || "").toLowerCase()] || {};
+    const isDark = baseMap === "satellite" || baseMap === "toner";
+    const next = buildLcluLayers(getLcluInfo(lcluInfoRef.current, cfg), isDark, layerVisibility, lcluOpacity);
+    Object.values(next).forEach((l) => map.addLayer(l));
+    lcluLayersRef.current = next;
+    // Refetch GeoServer colours for the new icon layers only; other layers' colours stay.
+    const info = getLcluInfo(lcluInfoRef.current, cfg);
+    Object.entries(next).forEach(([id, layer]) => {
+      if (!isLcluVector(id, info)) return;
+      fetchLegendColor(info.layerNameById[id]).then((color) => {
+        if (!color || lcluLayersRef.current[id] !== layer) return;
+        GEOSERVER_LAYER_COLORS[id] = color;
+        [PIN_SVG_CACHE, AMENITY_BADGE_SVG_CACHE].forEach((c) => { c.delete(`${id}|light`); c.delete(`${id}|dark`); });
+        for (const k of AMENITY_STYLE_CACHE.keys()) if (k.startsWith(`${id}:`)) AMENITY_STYLE_CACHE.delete(k);
+        layer.setStyle(createAmenityStyle(id, isDark, info.keyById));
+        layer.set("legendColor", getAmenityColor(id, isDark));
+      });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lcluSigValue]);
+
   // Fetch per-class colors for the legacy DSS GeoJSON overlays from each
   // module's GeoServer layer style — replaces the hard-coded status colors.
   useEffect(() => {
@@ -5265,7 +5319,7 @@ const MapContainer = forwardRef(({
     });
     Object.entries(lcluLayersRef.current || {}).forEach(([id, layer]) => {
       if (layer && typeof layer.setStyle === "function") {
-        layer.setStyle(createAmenityStyle(id, isDark));
+        layer.setStyle(createAmenityStyle(id, isDark, lcluInfoRef.current?.keyById));
         layer.set("legendColor", getAmenityColor(id, isDark));
       }
     });
@@ -5293,8 +5347,8 @@ const MapContainer = forwardRef(({
         .map(([id, u]) => [id, typeof u === "string" ? u : u?.layer]),
       // Only the icon-styled vector LCLU layers need a client-side color —
       // the WMS-backed ones are already GeoServer-styled server-side.
-      ...Object.entries(cfg.LCLUClassifications || {})
-        .filter(([id]) => getLcluIcon(id)),
+      ...Object.entries(getLcluInfo(lcluInfoRef.current, cfg).layerNameById)
+        .filter(([id]) => isLcluVector(id, getLcluInfo(lcluInfoRef.current, cfg))),
     ];
 
     const dropCachedStyles = (id) => {
@@ -5331,7 +5385,7 @@ const MapContainer = forwardRef(({
       restyle(osmOtherLayersRef.current, createOtherStyle);
       restyle(utilityLayersRef.current, createOtherStyle);
       restyle(osmUtilityLayersRef.current, createOtherStyle);
-      restyle(lcluLayersRef.current, createAmenityStyle);
+      restyle(lcluLayersRef.current, (id, d) => createAmenityStyle(id, d, lcluInfoRef.current?.keyById));
       // Analysis overlays borrow their subject amenity's GeoServer color —
       // repaint them and their legend swatches once the colors land,
       // otherwise layers toggled before this fetch kept the fallback gray.
@@ -5730,7 +5784,7 @@ const MapContainer = forwardRef(({
           Object.entries(lcluLayersRef.current).forEach(([id, layer]) => {
             if (!layer.getVisible()) return;
             const cfg = cityConfig[(city || "").toLowerCase()] || {};
-            const layerName = cfg.LCLUClassifications?.[id];
+            const layerName = getLcluInfo(lcluInfoRef.current, cfg).layerNameById[id];
             if (!layerName) return;
             const layerExtentKey = layer.get("extentKey");
             if (layerExtentKey === extentKey) return;
@@ -6785,7 +6839,7 @@ const MapContainer = forwardRef(({
       }
       if (!map || !view || !projection || !extent) return;
       const cfg = cityConfig[(city || "").toLowerCase()] || {};
-      const layerName = cfg.LCLUClassifications?.[id];
+      const layerName = getLcluInfo(lcluInfoRef.current, cfg).layerNameById[id];
       if (!layerName) return;
       layer.set("extentKey", extentKey);
       if (!isWms) {
@@ -7080,7 +7134,7 @@ const MapContainer = forwardRef(({
         abortSignal: otherOsmController.signal,
       });
     }
-  }, [layerVisibility, city, selectedRoadToken, selectedZone, selectedWard]);
+  }, [layerVisibility, city, selectedRoadToken, selectedZone, selectedWard, lcluSigValue]);
 
   // Deliberately its own tiny effect, isolated from the big visibility-sync
   // effect above (which force-refreshes WMS tiles via updateParams whenever
@@ -10239,6 +10293,7 @@ const MapContainer = forwardRef(({
           otherCounts={otherLegendCounts}
           utilityCounts={utilityLegendCounts}
           lcluCounts={lcluLegendCounts}
+          lcluInfo={lcluInfo}
           extent={legendExtent}
           specializedColumnFilters={specializedColumnFilters}
           tableDataset={tableDataset}
