@@ -17,8 +17,9 @@ export const IDLE_MS = number(process.env.SESSION_IDLE_TIMEOUT_MS, 15 * 60 * 100
 export const FIELD_TASK_IDLE_MS = number(process.env.FIELD_TASK_SESSION_IDLE_TIMEOUT_MS, 30 * 60 * 1000);
 export const ROTATE_AFTER_MS = number(process.env.SESSION_ROTATE_AFTER_MS, 15 * 60 * 1000);
 export const MAX_LIFETIME_MS = number(process.env.SESSION_MAX_LIFETIME_MS, 0);
-// A replaced token still works this long, for requests already on their way.
-export const ROTATION_OVERLAP_MS = 60 * 1000;
+// A replaced token still works this long: for requests already on their way,
+// and for a browser whose reply with the new token was lost on a poor network.
+export const ROTATION_OVERLAP_MS = 10 * 60 * 1000;
 // Long enough that an active user's token is always replaced before it expires.
 export const TOKEN_TTL_MS = ROTATE_AFTER_MS + Math.max(IDLE_MS, FIELD_TASK_IDLE_MS) + 5 * 60 * 1000;
 
