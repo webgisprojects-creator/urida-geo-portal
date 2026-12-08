@@ -437,6 +437,7 @@ test('a lost reply is recovered: the old token gets a fresh one while the new on
   await pause(1100);
   const lost = authCookie(await call('/api/auth/profile', { as: 'lossy' }));
   assert.ok(lost && lost !== cookies.old, 'renewed, but this reply never reaches the browser');
+  await pause(3200); // a retry sent within 3 s may have been sent before the new token could arrive
   const retry = await call('/api/auth/profile', { as: 'old' });
   assert.equal(retry.status, 200);
   const fresh = authCookie(retry);
@@ -470,18 +471,18 @@ test('a session ended by a newer sign-in says why', async () => {
   assert.equal(response.json.reason, 'session_limit_evicted');
 });
 
-test('a browser left holding a replaced token by two renewals at once gets a new one', async () => {
+test('two tabs renewing at once get one new token, and the session goes on', async () => {
   await addUser('twotabs');
   assert.equal((await login('twotabs')).status, 200);
   cookies.t0 = cookies.twotabs;
   await pause(1100);
-  const n1 = authCookie(await call('/api/auth/profile', { as: 't0' }));
-  const n2 = authCookie(await call('/api/auth/profile', { as: 't0' }));
-  assert.ok(n1 && n2 && n1 !== n2, 'the second tab is given a token too');
-  cookies.twotabs = n1; // the browser kept the one that arrived first
-  const again = await call('/api/auth/profile', { as: 'twotabs' });
-  assert.equal(again.status, 200);
-  assert.ok(authCookie(again), 'and is renewed again instead of being left to expire');
+  const [a, b] = await Promise.all([call('/api/auth/profile', { as: 't0' }), call('/api/auth/profile', { as: 't0' })]);
+  assert.deepEqual([a.status, b.status], [200, 200]);
+  const fresh = [authCookie(a), authCookie(b)].filter(Boolean);
+  assert.equal(fresh.length, 1, 'one token is issued, both tabs share the browser cookie');
+  cookies.twotabs = fresh[0];
+  assert.equal(await probe('twotabs'), 200);
+  assert.equal((await sessionsOf('twotabs')).length, 1);
 });
 
 test('a signed-out token cannot be used again', async () => {

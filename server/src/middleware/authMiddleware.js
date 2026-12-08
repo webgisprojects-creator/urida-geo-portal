@@ -340,7 +340,9 @@ export const rotateSession = async (token, claims) => {
   // The reply carrying the new token may never have reached the browser (a poor
   // or changing network). If nobody has used the new token yet, the holder of the
   // replaced one is that browser: give it a fresh token instead of signing it out.
-  // (o.expires_at minus the overlap is the moment the token was replaced.) This also
+  // (o.expires_at minus the overlap is the moment the token was replaced.) Requests
+  // arriving within 3 s of it were sent before the browser could have the new token:
+  // they are just let through, so renewals arriving together still give one token. This also
   // runs for a young token: two renewals arriving together can leave the browser
   // holding a replaced token, which must be swapped again, not left to expire.
   if (!rows[0]) {
@@ -351,6 +353,7 @@ export const rotateSession = async (token, claims) => {
         WHERE o.token_hash = $1 AND o.status = 'rotated'
           AND n.user_id = o.user_id AND n.issued_at = o.issued_at AND n.status = 'active'
           AND n.last_activity_time < o.expires_at - $2 * interval '1 millisecond' + interval '3 seconds'
+          AND now() > o.expires_at - $2 * interval '1 millisecond' + interval '3 seconds'
         RETURNING n.token_hash, n.user_id, n.issued_at, n.ip_address, n.user_agent`,
       [oldHash, ROTATION_OVERLAP_MS]
     ));
