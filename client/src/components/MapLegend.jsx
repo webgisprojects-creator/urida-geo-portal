@@ -96,6 +96,91 @@ const getLcluIcon = (id, keyById) => {
   return LCLU_ICON_MAP[suffix] || LCLU_KEY_ICON_MAP[keyById?.[id]] || null;
 };
 
+// One AMRUT/LCLU legend row. A layer drawn from GeoServer's own style (no built-in icon) whose style has
+// several rules (e.g. the ULU land-use classes) gets an open/close list of those classes, read from GeoServer.
+const LcluLegendEntry = ({ item, icon, count }) => {
+  const [rules, setRules] = useState([]);
+  const [open, setOpen] = useState(true);
+  useEffect(() => {
+    if (icon || !item.layer) { setRules([]); return undefined; }
+    let alive = true;
+    const styleParam = item.style ? `&STYLE=${encodeURIComponent(item.style)}` : "";
+    fetch(`${GEOSERVER_BASE}/wms?REQUEST=GetLegendGraphic&VERSION=1.0.0&FORMAT=application/json&LAYER=${encodeURIComponent(item.layer)}${styleParam}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!alive) return;
+        const list = (json?.Legend?.[0]?.rules || []).map((rule) => {
+          const sym = rule.symbolizers?.[0];
+          const color = sym?.Polygon?.fill || sym?.Line?.stroke || sym?.Point?.graphics?.[0]?.mark?.fill || "#ccc";
+          const label = String(rule.title || rule.name || "").trim();
+          const iconUrl = `${GEOSERVER_BASE}/wms?REQUEST=GetLegendGraphic&VERSION=1.0.0&FORMAT=image/png&WIDTH=20&HEIGHT=20&LAYER=${encodeURIComponent(item.layer)}${styleParam}${rule.name ? `&RULE=${encodeURIComponent(rule.name)}` : ""}&LEGEND_OPTIONS=forceLabels:off`;
+          return { label, color, iconUrl };
+        }).filter((r) => r.label);
+        setRules(list);
+      })
+      .catch(() => { if (alive) setRules([]); });
+    return () => { alive = false; };
+  }, [item.layer, item.style, icon]);
+
+  const legendUrl = item.layer
+    ? `${GEOSERVER_BASE}/wms?REQUEST=GetLegendGraphic&VERSION=1.0.0&FORMAT=image/png&WIDTH=20&HEIGHT=20&LAYER=${encodeURIComponent(
+      item.layer
+    )}${item.style ? `&STYLE=${encodeURIComponent(item.style)}` : ""}&LEGEND_OPTIONS=forceLabels:off`
+    : "";
+  const hasRules = rules.length > 1;
+  return (
+    <div
+      style={{
+        background: "rgba(255,255,255,0.88)",
+        borderRadius: "6px",
+        padding: "4px 6px",
+        border: "1px solid rgba(0,0,0,0.08)",
+      }}
+    >
+      <div
+        style={{ display: "flex", alignItems: "center", gap: "8px", cursor: hasRules ? "pointer" : "default" }}
+        onClick={hasRules ? () => setOpen((v) => !v) : undefined}
+        role={hasRules ? "button" : undefined}
+        aria-expanded={hasRules ? open : undefined}
+      >
+        {icon ? (
+          <img src={icon} alt={item.label} style={{ width: "16px", height: "16px", objectFit: "contain" }} />
+        ) : legendUrl && !hasRules ? (
+          <img
+            src={legendUrl}
+            alt={item.label}
+            style={{ width: "16px", height: "16px", objectFit: "contain" }}
+            onError={(e) => {
+              const img = e.currentTarget;
+              if (img) img.style.display = "none";
+            }}
+          />
+        ) : null}
+        <div style={{ display: "flex", justifyContent: "space-between", flex: 1, fontSize: "12px", color: "#1e2b3a" }}>
+          <span>{item.label}{hasRules ? ` (${rules.length})` : ""}</span>
+          <span style={{ fontWeight: 600 }}>{count === null ? "—" : count}</span>
+        </div>
+        {hasRules && <span style={{ fontSize: "10px", color: "#1e2b3a" }}>{open ? "▲" : "▼"}</span>}
+      </div>
+      {hasRules && open && (
+        <div style={{ display: "flex", flexDirection: "column", gap: "3px", marginTop: "6px", paddingLeft: "6px" }}>
+          {rules.map((rule) => (
+            <div key={rule.label} style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "11px", color: "#1e2b3a" }}>
+              <img
+                src={rule.iconUrl}
+                alt=""
+                style={{ width: "16px", height: "16px", objectFit: "contain", background: rule.color, borderRadius: "2px" }}
+                onError={(e) => { if (e.currentTarget) e.currentTarget.style.display = "none"; }}
+              />
+              <span>{rule.label}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
 // Component to fetch and render dynamic legend
 const DynamicLegendItem = ({ item, city, roadFilter, extent, specializedTableData, tableDataset, specializedColumnFilters }) => {
   const [legendItems, setLegendItems] = useState([]);
@@ -1296,47 +1381,7 @@ const MapLegend = ({
                     if (!item) return null;
                     const icon = getLcluIcon(item.id, lcluInfo?.keyById);
                     const count = typeof lcluCounts?.[item.id] === "number" ? lcluCounts[item.id] : null;
-                    const legendUrl = item.layer
-                      ? `${GEOSERVER_BASE}/wms?REQUEST=GetLegendGraphic&VERSION=1.0.0&FORMAT=image/png&WIDTH=20&HEIGHT=20&LAYER=${encodeURIComponent(
-                        item.layer
-                      )}${item.style ? `&STYLE=${encodeURIComponent(item.style)}` : ""}&LEGEND_OPTIONS=forceLabels:off`
-                      : "";
-                    return (
-                      <div
-                        key={item.id}
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: "8px",
-                          background: "rgba(255,255,255,0.88)",
-                          borderRadius: "6px",
-                          padding: "4px 6px",
-                          border: "1px solid rgba(0,0,0,0.08)",
-                        }}
-                      >
-                        {icon ? (
-                          <img
-                            src={icon}
-                            alt={item.label}
-                            style={{ width: "16px", height: "16px", objectFit: "contain" }}
-                          />
-                        ) : legendUrl ? (
-                          <img
-                            src={legendUrl}
-                            alt={item.label}
-                            style={{ width: "16px", height: "16px", objectFit: "contain" }}
-                            onError={(e) => {
-                              const img = e.currentTarget;
-                              if (img) img.style.display = "none";
-                            }}
-                          />
-                        ) : null}
-                        <div style={{ display: "flex", justifyContent: "space-between", flex: 1, fontSize: "12px", color: "#1e2b3a" }}>
-                          <span>{item.label}</span>
-                          <span style={{ fontWeight: 600 }}>{count === null ? "—" : count}</span>
-                        </div>
-                      </div>
-                    );
+                    return <LcluLegendEntry key={item.id} item={item} icon={icon} count={count} />;
                   })}
                 </div>
               </div>
