@@ -419,12 +419,69 @@ test('a replaced token cannot be renewed, change a password or run admin request
   cookies.old = cookies.holder;
   await pause(1100);
   cookies.holder = authCookie(await call('/api/auth/profile', { as: 'holder' }));
+  // the owner has used the new token, so the old one is not the lost-reply case
+  assert.equal(await probe('holder'), 200);
+  await pool.query("UPDATE active_tokens SET last_activity_time = last_activity_time + interval '10 seconds' WHERE user_id = 'holder' AND status = 'active'");
   const again = await call('/api/auth/profile', { as: 'old' });
   assert.equal(again.status, 200, 'still accepted during the overlap');
   assert.equal(authCookie(again), undefined, 'but never renewed');
   assert.equal((await call('/api/admin/users', { as: 'old' })).status, 401);
   assert.equal((await send('/api/auth/change-password', 'old', 'POST', {})).status, 401);
   assert.equal((await call('/api/admin/users', { as: 'holder' })).status, 200);
+});
+
+test('a lost reply is recovered: the old token gets a fresh one while the new one is unused', async () => {
+  await addUser('lossy');
+  assert.equal((await login('lossy')).status, 200);
+  cookies.old = cookies.lossy;
+  await pause(1100);
+  const lost = authCookie(await call('/api/auth/profile', { as: 'lossy' }));
+  assert.ok(lost && lost !== cookies.old, 'renewed, but this reply never reaches the browser');
+  const retry = await call('/api/auth/profile', { as: 'old' });
+  assert.equal(retry.status, 200);
+  const fresh = authCookie(retry);
+  assert.ok(fresh && fresh !== lost && fresh !== cookies.old, 'a fresh token is issued');
+  cookies.lossy = fresh;
+  assert.equal(await probe('lossy'), 200);
+  assert.equal((await sessionsOf('lossy')).length, 1, 'the session was not ended');
+});
+
+test('an admin has no device limit', async () => {
+  await addUser('bigboss', { role: 'admin', city: null });
+  for (let n = 0; n < 50; n += 1) {
+    await openSession({
+      token: `admin-${n}`, userId: 'bigboss', issuedAt: new Date(Date.now() + n),
+      expiresAt: new Date(Date.now() + 60000),
+    }, null);
+  }
+  assert.equal((await login('bigboss')).status, 200); // would evict one if the limit of 50 applied
+  assert.equal((await sessionsOf('bigboss')).length, 51);
+});
+
+test('a session ended by a newer sign-in says why', async () => {
+  await addUser('evictee');
+  assert.equal((await login('evictee')).status, 200);
+  await openSession({
+    token: 'evictor-1', userId: 'evictee', issuedAt: new Date(Date.now() + 1000),
+    expiresAt: new Date(Date.now() + 60000),
+  }, 1);
+  const response = await call('/api/auth/profile', { as: 'evictee' });
+  assert.equal(response.status, 401);
+  assert.equal(response.json.reason, 'session_limit_evicted');
+});
+
+test('a browser left holding a replaced token by two renewals at once gets a new one', async () => {
+  await addUser('twotabs');
+  assert.equal((await login('twotabs')).status, 200);
+  cookies.t0 = cookies.twotabs;
+  await pause(1100);
+  const n1 = authCookie(await call('/api/auth/profile', { as: 't0' }));
+  const n2 = authCookie(await call('/api/auth/profile', { as: 't0' }));
+  assert.ok(n1 && n2 && n1 !== n2, 'the second tab is given a token too');
+  cookies.twotabs = n1; // the browser kept the one that arrived first
+  const again = await call('/api/auth/profile', { as: 'twotabs' });
+  assert.equal(again.status, 200);
+  assert.ok(authCookie(again), 'and is renewed again instead of being left to expire');
 });
 
 test('a signed-out token cannot be used again', async () => {
