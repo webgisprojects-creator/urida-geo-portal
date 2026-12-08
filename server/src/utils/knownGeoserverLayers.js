@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
+import { getDiscoveredLayerSet } from "../services/layerCatalog.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -55,5 +56,11 @@ export function getKnownLayerSet() {
 
 export function isKnownGeoserverLayer(layerName) {
   if (!layerName) return false;
-  return getKnownLayerSet().has(String(layerName));
+  const name = String(layerName);
+  if (getKnownLayerSet().has(name)) return true;
+  try {
+    return getDiscoveredLayerSet().has(name); // exact names from GeoServer capabilities only
+  } catch {
+    return false;
+  }
 }
