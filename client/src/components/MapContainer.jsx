@@ -6,6 +6,8 @@ import "ol/ol.css";
 import { saveAs } from "file-saver";
 
 import OLMap from "ol/Map";
+import { unByKey } from "ol/Observable";
+import { setCapped } from "../utils/cappedCache";
 import View from "ol/View";
 import TileLayer from "ol/layer/Tile";
 import ImageLayer from "ol/layer/Image";
@@ -2042,7 +2044,7 @@ const MapContainer = forwardRef(({
         },
       };
       const title = String(name || kind || "Location");
-      osmReverseCacheRef.current.set(cacheKey, { ts: Date.now(), feature, title });
+      setCapped(osmReverseCacheRef.current, cacheKey, { ts: Date.now(), feature, title }, 200);
       if (showPopupRef.current) {
         await showPopupRef.current(feature, title, center, false, false, null, true);
       }
@@ -2372,7 +2374,7 @@ const MapContainer = forwardRef(({
         const count = extractWfsCount(text);
         if (!Number.isFinite(count)) return;
         if (cacheTtlMs > 0) {
-          cacheRef.current.set(cacheKey, { ts: Date.now(), count });
+          setCapped(cacheRef.current, cacheKey, { ts: Date.now(), count }, 200);
         }
         updateWfsCounts(id, prefix, count, "hits");
       };
@@ -2484,7 +2486,7 @@ const MapContainer = forwardRef(({
         // doFetch(false) already applied features and resolves undefined.
         if (abortSignal?.aborted || !data) return;
         if (cacheTtlMs > 0) {
-          cacheRef.current.set(cacheKey, { ts: Date.now(), data });
+          setCapped(cacheRef.current, cacheKey, { ts: Date.now(), data }, 40);
         }
         applyWfsData(layer, data, projection, id, prefix);
       })
@@ -2632,7 +2634,7 @@ const MapContainer = forwardRef(({
       const data = await response.json();
       if (abortSignal?.aborted) return;
       const elements = Array.isArray(data?.elements) ? data.elements : [];
-      osmAmenityCacheRef.current.set(cacheKey, { ts: Date.now(), data: elements });
+      setCapped(osmAmenityCacheRef.current, cacheKey, { ts: Date.now(), data: elements }, 40);
       applyOsmAmenityData(elements, projection, amenityIds);
     } catch (error) {
       if (abortSignal?.aborted || error?.name === "AbortError") return;
@@ -2806,7 +2808,7 @@ const MapContainer = forwardRef(({
       if (!response.ok) return;
       const json = await response.json();
       const data = json.elements || [];
-      osmUtilityCacheRef.current.set(cacheKey, { ts: Date.now(), data });
+      setCapped(osmUtilityCacheRef.current, cacheKey, { ts: Date.now(), data }, 40);
       applyOsmUtilityData(data, projection, otherIds);
     } catch (err) {
       if (err.name !== "AbortError") {
@@ -2840,7 +2842,7 @@ const MapContainer = forwardRef(({
       const data = await response.json();
       if (abortSignal?.aborted) return;
       const elements = Array.isArray(data?.elements) ? data.elements : [];
-      osmOtherCacheRef.current.set(cacheKey, { ts: Date.now(), data: elements });
+      setCapped(osmOtherCacheRef.current, cacheKey, { ts: Date.now(), data: elements }, 40);
       applyOsmOtherData(elements, projection, otherIds);
     } catch (error) {
       if (abortSignal?.aborted || error?.name === "AbortError") return;
@@ -4136,7 +4138,7 @@ const MapContainer = forwardRef(({
     };
 
     // Click Handler for Popup
-    map.on("singleclick", async (evt) => {
+    const singleClickKey = map.on("singleclick", async (evt) => {
       if (drawInteractionRef.current || drawingActiveRef.current) {
         overlay.setPosition(undefined);
         return;
@@ -4274,7 +4276,7 @@ const MapContainer = forwardRef(({
                 lng,
               },
             };
-            osmReverseCacheRef.current.set(cacheKey, { ts: Date.now(), feature, title: verifiedName });
+            setCapped(osmReverseCacheRef.current, cacheKey, { ts: Date.now(), feature, title: verifiedName }, 200);
             await showPopup(feature, verifiedName, anchorCoordinate, false, false, featureInfoController.signal);
             return;
           } catch (err) {
@@ -4444,10 +4446,10 @@ const MapContainer = forwardRef(({
             foundTitle = candidate.layer.get("title");
             foundIsRoad = candidate.isRoad;
             foundIsSpecial = !!candidate.special;
-            featureInfoCacheRef.current.set(cacheKey, { ts: Date.now(), feature: foundFeature });
+            setCapped(featureInfoCacheRef.current, cacheKey, { ts: Date.now(), feature: foundFeature }, 100);
             break; // Stop at first match (topmost layer)
           }
-          featureInfoCacheRef.current.set(cacheKey, { ts: Date.now(), feature: null });
+          setCapped(featureInfoCacheRef.current, cacheKey, { ts: Date.now(), feature: null }, 100);
         } catch (err) {
           if (featureInfoController.signal.aborted) {
             return;
@@ -4489,8 +4491,8 @@ const MapContainer = forwardRef(({
             const gisIdKey = Object.keys(roadProps).find(k => k.toLowerCase() === 'gis_id');
             const rId = roadIdKey ? roadProps[roadIdKey] : null;
             const gId = gisIdKey ? roadProps[gisIdKey] : null;
-            if (rId) clickedGeometriesCacheRef.current.set(String(rId), geom);
-            if (gId) clickedGeometriesCacheRef.current.set(String(gId), geom);
+            if (rId) setCapped(clickedGeometriesCacheRef.current, String(rId), geom, 200);
+            if (gId) setCapped(clickedGeometriesCacheRef.current, String(gId), geom, 200);
           }
         }
         // Drains and the other specialized layers are not roads, so the road
@@ -4565,8 +4567,8 @@ const MapContainer = forwardRef(({
                   const gisIdKey = Object.keys(nearestProps).find(k => k.toLowerCase() === 'gis_id');
                   const rId = roadIdKey ? nearestProps[roadIdKey] : null;
                   const gId = gisIdKey ? nearestProps[gisIdKey] : null;
-                  if (rId) clickedGeometriesCacheRef.current.set(String(rId), geom);
-                  if (gId) clickedGeometriesCacheRef.current.set(String(gId), geom);
+                  if (rId) setCapped(clickedGeometriesCacheRef.current, String(rId), geom, 200);
+                  if (gId) setCapped(clickedGeometriesCacheRef.current, String(gId), geom, 200);
                 }
               }
               await showPopup(nearest, "Road", popupCoord, true, true, featureInfoController.signal);
@@ -4622,12 +4624,12 @@ const MapContainer = forwardRef(({
                     },
                   };
                   const title = String(name || kind || "Landmark");
-                  osmReverseCacheRef.current.set(cacheKey, { ts: Date.now(), feature, title });
+                  setCapped(osmReverseCacheRef.current, cacheKey, { ts: Date.now(), feature, title }, 200);
                   await showPopup(feature, title, evt.coordinate, false, false);
                   return;
                 }
               }
-              osmReverseCacheRef.current.set(cacheKey, { ts: Date.now(), feature: null });
+              setCapped(osmReverseCacheRef.current, cacheKey, { ts: Date.now(), feature: null }, 200);
             } catch (err) {
               if (featureInfoController.signal.aborted) return;
             }
@@ -4805,11 +4807,11 @@ const MapContainer = forwardRef(({
           const rId = roadIdKey ? props[roadIdKey] : null;
           const gId = gisIdKey ? props[gisIdKey] : null;
           if (rId) {
-            clickedGeometriesCacheRef.current.set(String(rId), geometry);
+            setCapped(clickedGeometriesCacheRef.current, String(rId), geometry, 200);
             console.log("[MapContainer] Cached geometry for road_id:", rId);
           }
           if (gId) {
-            clickedGeometriesCacheRef.current.set(String(gId), geometry);
+            setCapped(clickedGeometriesCacheRef.current, String(gId), geometry, 200);
             console.log("[MapContainer] Cached geometry for gis_id:", gId);
           }
         } else if (feature?.geometry && projection) {
@@ -4822,11 +4824,11 @@ const MapContainer = forwardRef(({
             const rId = roadIdKey ? props[roadIdKey] : null;
             const gId = gisIdKey ? props[gisIdKey] : null;
             if (rId) {
-              clickedGeometriesCacheRef.current.set(String(rId), wmsGeometry);
+              setCapped(clickedGeometriesCacheRef.current, String(rId), wmsGeometry, 200);
               console.log("[MapContainer] Cached WMS geometry for road_id:", rId);
             }
             if (gId) {
-              clickedGeometriesCacheRef.current.set(String(gId), wmsGeometry);
+              setCapped(clickedGeometriesCacheRef.current, String(gId), wmsGeometry, 200);
               console.log("[MapContainer] Cached WMS geometry for gis_id:", gId);
             }
           }
@@ -4878,7 +4880,7 @@ const MapContainer = forwardRef(({
               const dbRes = await fetch(`/api/road-networks/${city}/road/${gisId}`);
               if (dbRes.ok) {
                 const dbData = await dbRes.json();
-                roadDetailsCacheRef.current.set(detailsCacheKey, dbData);
+                setCapped(roadDetailsCacheRef.current, detailsCacheKey, dbData, 100);
                 displayProps = { ...dbData };
                 finalTitle = dbData.road_name || finalTitle;
                 const refreshedHtml = buildPopupHtml(displayProps, finalTitle, true, streetViewInfo);
@@ -4969,8 +4971,20 @@ const MapContainer = forwardRef(({
         if (map.overviewMapControl) {
           map.removeControl(map.overviewMapControl);
         }
+        unByKey(singleClickKey);
+        const clearAll = (layers) => layers.forEach((l) => {
+          if (l.getLayers) clearAll(l.getLayers().getArray());
+          else if (l.getSource?.() instanceof VectorSource) l.getSource().clear();
+        });
+        try { clearAll(map.getLayers().getArray()); } catch { }
         map.setTarget(null);
+        // map.dispose() is deliberately not called yet: late async callbacks may still use this map; add it once checked in a browser.
       }
+      [amenityWfsCacheRef, otherWfsCacheRef, utilityWfsCacheRef, lcluWfsCacheRef,
+        amenityWfsCountCacheRef, otherWfsCountCacheRef, utilityWfsCountCacheRef, lcluWfsCountCacheRef,
+        osmAmenityCacheRef, osmOtherCacheRef, osmUtilityCacheRef, featureInfoCacheRef,
+        osmReverseCacheRef, roadDetailsCacheRef, clickedGeometriesCacheRef,
+      ].forEach((r) => r.current.clear());
       mapRef.current = null;
       cityClipRingsRef.current = null;
       stopLoadingTrackerRef.current?.();
@@ -7758,12 +7772,12 @@ const MapContainer = forwardRef(({
                   const roadId = props.road_id;
                   const gisId = props.gis_id;
                   if (roadId && geom) {
-                    clickedGeometriesCacheRef.current.set(String(roadId), geom);
+                    setCapped(clickedGeometriesCacheRef.current, String(roadId), geom, 200);
                     cachedAny = true;
                     console.log("[MapContainer] Fetched and cached geometry for road_id:", roadId);
                   }
                   if (gisId && geom) {
-                    clickedGeometriesCacheRef.current.set(String(gisId), geom);
+                    setCapped(clickedGeometriesCacheRef.current, String(gisId), geom, 200);
                     cachedAny = true;
                   }
                 });
@@ -8091,8 +8105,8 @@ const MapContainer = forwardRef(({
           if (g) {
             const rId = p.road_id || p.ROAD_ID;
             const gId = p.gis_id || p.GIS_ID;
-            if (rId) clickedGeometriesCacheRef.current.set(String(rId), g);
-            if (gId) clickedGeometriesCacheRef.current.set(String(gId), g);
+            if (rId) setCapped(clickedGeometriesCacheRef.current, String(rId), g, 200);
+            if (gId) setCapped(clickedGeometriesCacheRef.current, String(gId), g, 200);
           }
         });
         // The previous highlight layer was just removed above — re-run the
