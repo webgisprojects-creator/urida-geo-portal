@@ -12,8 +12,8 @@ const FAIL_TTL_MS = 10 * 1000;
 // Layers that do not follow the <city>_chainage_points/segments naming.
 const KNOWN_LAYERS = {
   kanpur: ['Chainage:Kanpur_Chainage_Points', 'Chainage:Kanpur_Chainage_Segments'],
-  agra: ['Road_Network:agra_points', 'Road_Network:agra_seg1'],
-  ghaziabad: ['Chainage:Ghaziabad_Chainage_Points', 'Chainage:Ghaziabad_Chainage_Segment'],
+  agra: ['Road_Network:Agra_Chainage_Points', 'Road_Network:Agra_Chainage_Segments'],
+  ghaziabad: ['Road_Network:Ghaziabad_Chainage_Points', 'Road_Network:Ghaziabad_Chainage_Segments'],
 };
 
 // Identifier safe to interpolate; quoted only when not plain lower-case (static-style names stay unquoted).

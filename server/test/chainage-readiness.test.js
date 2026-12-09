@@ -164,7 +164,7 @@ test('workspace-scoped capabilities with unprefixed names (real GeoServer shape)
   const { r } = make({ caps, staticConfig: { kanpur: stat('kanpur'), ghaziabad: stat('ghaziabad'), agra: stat('agra') } });
   const L = async (c) => (await r.getStatus(c)).layers;
   assert.deepEqual(await L('kanpur'), { roadLayer: 'Chainage:Kanpur_Chainage_Segments', chainageLayer: 'Chainage:Kanpur_Chainage_Points', style: 'Kanpur_Chainage' });
-  assert.equal((await L('ghaziabad')).roadLayer, 'Chainage:Ghaziabad_Chainage_Segment');
+  assert.equal((await L('ghaziabad')).roadLayer, 'Road_Network:Ghaziabad_Chainage_Segments');
   assert.equal((await L('agra')).roadLayer, 'Road_Network:Agra_Chainage_Segments');
   assert.equal((await L('foo')).chainageLayer, 'Road_Network:Foo_Chainage_Points');
 });
