@@ -1629,7 +1629,16 @@ const MapContainer = forwardRef(({
   };
 
   const { status: chainageStatus } = useChainageStatus(city);//chainage
-  const cfg1 = useMemo(() => getChainageCityConfig(city, chainageStatus), [city, chainageStatus]);//chainage
+  // Keyed by content: status objects are replaced on every refresh, and cfg1 is a dependency of the
+  // map-building effect below, so a new object with the same layers must not rebuild the map.
+  // A later failed status check must not drop an already-known config (that would rebuild the map again).
+  const lastCfg1Ref = useRef({ city: null, cfg: null });
+  const cfg1Fresh = getChainageCityConfig(city, chainageStatus);
+  if (cfg1Fresh) lastCfg1Ref.current = { city, cfg: cfg1Fresh };
+  const cfg1Raw = cfg1Fresh || (lastCfg1Ref.current.city === city ? lastCfg1Ref.current.cfg : null);
+  const cfg1Key = cfg1Raw ? `${cfg1Raw.roadLayer}|${cfg1Raw.chainageLayer}|${cfg1Raw.chainageStyle}` : "";
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const cfg1 = useMemo(() => cfg1Raw, [city, cfg1Key]);//chainage
   const [featureNotice, setFeatureNotice] = useState(null);
   const featureNoticeKeysRef = useRef(new Set());
 
@@ -4977,7 +4986,10 @@ const MapContainer = forwardRef(({
       stopLoadingTrackerRef.current = null;
       setMapReady(false);
     };
-  }, [city]);
+    // cfg1: a city discovered at runtime (e.g. Ayodhya) gets its chainage config after the first render;
+    // without it here the road/chainage layers and the chainage click branch were never built for it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [city, cfg1]);
 
   // Catalog arrives after the map is built: swap only the LCLU layers, never the map.
   useEffect(() => {
@@ -9747,6 +9759,12 @@ const MapContainer = forwardRef(({
         // roadPatchSelections,
         patches: groupedData.patches,
       };
+
+      // KMC is Kanpur's municipal system; for any other city the local save above is the whole submit.
+      if (String(city).toLowerCase() !== "kanpur") {
+        alert("Patches saved to the project.");
+        return;
+      }
 
       // 4. Send the KMC payload through our backend so the KMC secret stays in
       // server/.env instead of being bundled into public browser JavaScript.

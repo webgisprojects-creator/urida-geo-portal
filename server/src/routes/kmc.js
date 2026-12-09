@@ -83,6 +83,8 @@ router.post("/api/kmc/submit-project-patches", verifyToken, async (req, res) => 
   }
 
   const cfg = chainageDbConfig[city];
+  // KMC is the Kanpur Municipal Corporation's system: only Kanpur data may be sent to it.
+  if (city !== "kanpur" || !cfg) return res.status(400).json({ error: "KMC submission is not enabled for this city" });
   // A multi-road patch contributes one `patches[]` entry per road it spans,
   // all sharing the same patch_id (see /api/grouped-patches-by-selection) —
   // dedupe here so downstream queries/checks operate on distinct patch ids.

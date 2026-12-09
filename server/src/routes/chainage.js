@@ -123,14 +123,15 @@ export const chainageReadiness = createChainageReadiness({
 export const resolveChainageCfg = async (city) => (await chainageReadiness.resolveChainageCfg(city)).cfg || null;
 
 // Returns the cfg, or sends the response (400 unknown city / 503 not ready) and returns null.
-// `need` lists optional features a discovered city must have; static cities are never gated.
+// `need` lists optional features the city must have (patch/project tables that are really usable). Kanpur is never
+// gated, and a static city is only gated when its check succeeded and measured the feature as missing.
 async function loadCfg(res, city, feature, invalidMsg, need = []) {
-    const r = await chainageReadiness.resolveChainageCfg(city);
+    const r = await chainageReadiness.resolveChainageCfg(city, need.length > 0);
     if (r.unknown) {
         res.status(400).json({ error: invalidMsg });
         return null;
     }
-    if (!r.cfg || (r.discovered && need.some((k) => !r.features[k]))) {
+    if (!r.cfg || (r.features && need.some((k) => !r.features[k]))) {
         sendFeatureUnavailable(res, city, feature);
         return null;
     }

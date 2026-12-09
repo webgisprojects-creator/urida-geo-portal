@@ -164,7 +164,27 @@ test('workspace-scoped capabilities with unprefixed names (real GeoServer shape)
   const { r } = make({ caps, staticConfig: { kanpur: stat('kanpur'), ghaziabad: stat('ghaziabad'), agra: stat('agra') } });
   const L = async (c) => (await r.getStatus(c)).layers;
   assert.deepEqual(await L('kanpur'), { roadLayer: 'Chainage:Kanpur_Chainage_Segments', chainageLayer: 'Chainage:Kanpur_Chainage_Points', style: 'Kanpur_Chainage' });
-  assert.equal((await L('ghaziabad')).roadLayer, 'Chainage:Ghaziabad_Chainage_Segment');
+  assert.equal((await L('ghaziabad')).roadLayer, 'Road_Network:Ghaziabad_Chainage_Segments');
   assert.equal((await L('agra')).roadLayer, 'Road_Network:Agra_Chainage_Segments');
   assert.equal((await L('foo')).chainageLayer, 'Road_Network:Foo_Chainage_Points');
+});
+
+test('static city (not Kanpur) is gated on a measured missing feature; a failed check never gates; Kanpur never', async () => {
+  const stat = { schema: 'foo', chainageTable: 'Foo.foo_chainage', segmentTable: 'Foo.foo_seg' };
+  const noProj = make({ staticConfig: { foo: stat }, extras: { project_ready: false } });
+  const r1 = await noProj.r.resolveChainageCfg('foo', true);
+  assert.equal(r1.cfg, stat);
+  assert.deepEqual(r1.features, { view: true, patches: true, projects: false });
+  assert.equal((await noProj.r.resolveChainageCfg('foo')).features, undefined, 'no check unless a feature is needed');
+  const down = make({ staticConfig: { foo: stat }, poolErr: true });
+  assert.equal((await down.r.resolveChainageCfg('foo', true)).features, null, 'failed check -> not gated');
+  const k = make({ staticConfig: { kanpur: stat }, extras: { project_ready: false } });
+  const rk = await k.r.resolveChainageCfg('kanpur', true);
+  assert.equal(rk.features, undefined);
+  assert.equal(k.calls.sql.length, 0);
+});
+
+test('warnings: patch table without a unique key, narrow user_id', async () => {
+  const { r } = make({ extras: { patch_unique: false, narrow_user_id: true } });
+  assert.deepEqual((await r.getStatus('foo')).warnings.sort(), ['patch-no-unique-key', 'user-id-narrow']);
 });
