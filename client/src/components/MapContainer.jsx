@@ -9760,6 +9760,12 @@ const MapContainer = forwardRef(({
         patches: groupedData.patches,
       };
 
+      // KMC is Kanpur's municipal system; for any other city the local save above is the whole submit.
+      if (String(city).toLowerCase() !== "kanpur") {
+        alert("Patches saved to the project.");
+        return;
+      }
+
       // 4. Send the KMC payload through our backend so the KMC secret stays in
       // server/.env instead of being bundled into public browser JavaScript.
       let imageBlob = finalImageBlobRef.current;

@@ -3,6 +3,7 @@ import { parseCapabilities, parseHits } from './layerCatalog.js';
 
 const SAFE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const STYLE = 'Kanpur_Chainage';
+const REFERENCE_CITY = 'kanpur';
 const WORKSPACES = ['Road_Network', 'Chainage'];
 const POS_TTL_MS = 5 * 60 * 1000;
 const NEG_TTL_MS = 30 * 1000;
@@ -92,14 +93,31 @@ export function createChainageReadiness({
       if (!r.p || !r.s) return { reason: 'empty' };
     }
     const sp = part(schema);
+    // What the patch/project routes really need (routes/chainage.js): the INSERT columns, jsonb `attributes`, and the
+    // unique key that `ON CONFLICT (project_id, user_id, road_id, patch_id)` is matched against. A missing piece would
+    // make patch creation fail with a 500 only when someone tries it, so it is reported here as "not ready" instead.
     const [x] = await q(
-      `SELECT ((SELECT count(*) FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname IN ('road_id','patch_id') AND NOT attisdropped) = 2
-              AND EXISTS (SELECT 1 FROM pg_index WHERE indrelid = to_regclass($1) AND indisunique)) AS patch_ready,
-              to_regclass($2) IS NOT NULL AS project_ready,
+      `WITH cols AS (
+         SELECT c.rel, a.attname::text AS name, a.atttypid, a.atttypmod
+           FROM (VALUES ($1::text, 'patch'), ($2::text, 'project')) AS c(t, rel)
+           JOIN pg_attribute a ON a.attrelid = to_regclass(c.t) AND a.attnum > 0 AND NOT a.attisdropped),
+       ok AS (
+         SELECT (SELECT count(*) FROM cols WHERE rel = 'patch' AND name IN ('patch_id','road_id','segment_id','geom','attributes')) = 5
+                AND EXISTS (SELECT 1 FROM cols WHERE rel = 'patch' AND name = 'attributes' AND atttypid IN ('jsonb'::regtype, 'json'::regtype)) AS patch_cols,
+                (SELECT count(*) FROM cols WHERE rel = 'project' AND name IN ('project_id','user_id','road_id','patch_id','created_at')) = 5 AS project_cols,
+                EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = to_regclass($2) AND i.indisunique AND i.indpred IS NULL AND i.indexprs IS NULL
+                          AND i.indnatts = 4 AND (SELECT array_agg(a.attname::text ORDER BY a.attname) FROM pg_attribute a
+                               WHERE a.attrelid = i.indrelid AND a.attnum = ANY (i.indkey)) = ARRAY['patch_id','project_id','road_id','user_id']) AS project_key,
+                EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = to_regclass($1) AND i.indisunique) AS patch_unique,
+                EXISTS (SELECT 1 FROM cols WHERE rel = 'project' AND name = 'user_id' AND atttypid = 'varchar'::regtype AND atttypmod BETWEEN 5 AND 9) AS narrow_user_id)
+       SELECT patch_cols AS patch_ready, (patch_cols AND project_cols AND project_key) AS project_ready, patch_unique, narrow_user_id,
               EXISTS (SELECT 1 FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid JOIN pg_am am ON am.oid = ic.relam
                        WHERE i.indrelid = to_regclass($3) AND am.amname = 'btree'
-                         AND i.indkey[0] = (SELECT attnum FROM pg_attribute WHERE attrelid = i.indrelid AND attname = 'road_id')) AS indexed`,
+                         AND i.indkey[0] = (SELECT attnum FROM pg_attribute WHERE attrelid = i.indrelid AND attname = 'road_id')) AS indexed
+         FROM ok`,
       [`${sp}.patch_table`, `${sp}.project_table`, cfg.chainageTable]);
+    if (x.patch_ready && x.patch_unique === false) warnings.push('patch-no-unique-key');
+    if (x.narrow_user_id) warnings.push('user-id-narrow');
     if (!x.indexed) warnings.push('no-road-id-index');
     return { cfg, warnings, patches: !!x.patch_ready, projects: !!x.project_ready };
   }
@@ -165,9 +183,15 @@ export function createChainageReadiness({
 
   // Static cfg is authoritative and never gated; otherwise the discovered cfg once the city is ready.
   // Returns { cfg } , { cfg: null } (not ready) or { unknown: true }.
-  async function resolveChainageCfg(city) {
+  // `needFeatures`: the caller will use patches/projects. A static city (other than the Kanpur reference, which is
+  // never gated) then also gets its measured features, but only when the check succeeded: a failed check must not block.
+  async function resolveChainageCfg(city, needFeatures = false) {
     city = String(city || '').toLowerCase();
-    if (staticConfig[city]) return { cfg: staticConfig[city], discovered: false };
+    if (staticConfig[city]) {
+      if (!needFeatures || city === REFERENCE_CITY) return { cfg: staticConfig[city], discovered: false };
+      const s = await getStatus(city);
+      return { cfg: staticConfig[city], discovered: false, features: s.available ? s.features : null };
+    }
     if (!cityKeys.includes(city)) return { unknown: true };
     const s = await getStatus(city);
     return s.available ? { cfg: s.config, discovered: true, features: s.features } : { cfg: null };
