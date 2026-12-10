@@ -20,6 +20,7 @@ import ChartPanel from "../components/ChartPanel";
 
 import { cityConfig } from "../assets/configs/cityConfig.js";
 import { useLcluLayers } from "../utils/layerCatalog";
+import KmcProjectInfo from "../components/KmcProjectInfo";
 import { getGeoserverBase } from "../utils/geoserverBase";
 import { fetchChainageStatus, chainageUnavailableMessage } from "../utils/chainageAvailability"; //chainage
 import { isStreetViewAvailable, streetViewUnavailableMessage } from "../utils/streetViewAvailability";
@@ -3804,6 +3805,8 @@ const dssIndexOfLast =
         fieldTaskLabel={isFieldTaskMode ? urlTaskTitle || null : null}
         kmcUserId={isFieldTaskMode ? urlUserId : null}
       />
+
+      {isFieldTaskMode && <KmcProjectInfo projectId={urlProjectId} title={urlTaskTitle} />}
 
       {isLoading && (
         <div className="top-loading-strip">

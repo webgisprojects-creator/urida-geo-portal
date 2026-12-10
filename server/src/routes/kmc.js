@@ -3,6 +3,7 @@ import { verifyToken, verifyRole } from "../middleware/authMiddleware.js";
 import { authorizeCityAccess } from "../utils/cityAccess.js";
 import { pool } from "../config/db.js";
 import { chainageDbConfig } from "./chainage.js";
+import { projectInfoHandler } from "../services/kmcProjects.js";
 
 const router = express.Router();
 
@@ -232,6 +233,8 @@ router.post("/api/kmc/submit-project-patches", verifyToken, async (req, res) => 
 // resending still goes through the normal submit endpoint above (which
 // re-captures a fresh screenshot client-side) — this endpoint is for
 // inspection, not resubmission.
+router.get("/api/kmc/project-info/:projectId", verifyToken, (req, res) => projectInfoHandler(req, res));
+
 router.get("/api/kmc/pending-submissions", verifyToken, verifyRole("admin"), async (req, res) => {
   const city = authorizeCityAccess(req, res, req.query?.city);
   if (!city) return;
