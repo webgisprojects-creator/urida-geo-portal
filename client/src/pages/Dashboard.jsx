@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useLocation } from "react-router-dom";
 import { exportToPDF, exportToExcel, exportToKML, captureMapCanvas, drawWatermark } from "../utils/gisExport";
+import { cityForSearch } from "../utils/kmcEntryView";
 import { getIsLowBandwidth } from "../utils/networkStatus";
 import { logEvent } from "../utils/telemetry";
 import { saveAs } from "file-saver";
@@ -552,7 +553,7 @@ const FilterDropdown = ({ column, currentFilters, onApply, onClose, position, ci
 const DashboardPage = () => {
   const location = useLocation();
   const queryParams = new URLSearchParams(location.search);
-  const city = (queryParams.get("city") || "Lucknow").toLowerCase();
+  const city = cityForSearch(location.search).toLowerCase(); // KMC links without ?city= are Kanpur
   const lcluInfo = useLcluLayers(city, cityConfig[city]);
 
   // A field-task deep link (KMC/iGile redirect) carries project_id/user_id
