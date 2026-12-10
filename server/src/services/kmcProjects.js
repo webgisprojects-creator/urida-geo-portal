@@ -22,8 +22,8 @@ const FIELD_MAP = {
   est_duration: "est_project_duration",
   start_date: "start_date",
   end_date: "end_date",
-  actual_start_date: "actual_start_date",
-  actual_complete_date: "actual_complete_date",
+  actual_start_date: "actual_work_start_date",
+  actual_complete_date: "actual_work_complete_date",
   zone: "zone",
   ward: "ward",
 };

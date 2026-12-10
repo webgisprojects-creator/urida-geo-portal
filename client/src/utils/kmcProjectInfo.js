@@ -23,7 +23,7 @@ const show = (v) => (v === null || v === undefined || v === "" ? "-" : String(v)
 export function projectInfoRows(p) {
   return [
     ["File no", show(p.file_no)],
-    ["Type", [p.type, p.subtype].filter(Boolean).join(" / ") || "-"],
+    ["Type", show(p.type)], // subtype is a numeric code in KMC data, not shown
     ["Stage / State", [p.stage, p.state].filter(Boolean).join(" / ") || "-"],
     ["Financial year", show(p.fy)],
     ["Estimated amount", formatRupees(p.est_amount)],
