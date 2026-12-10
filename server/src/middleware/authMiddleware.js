@@ -23,7 +23,7 @@ const __dirname_auth = path.dirname(__filename_auth);
 const AUDIT_LOG_FILE = path.join(__dirname_auth, '..', '..', 'logs', 'audit.log');
 
 const cookieName = process.env.AUTH_COOKIE_NAME || 'auth_token';
-const tokenBlacklist = new Map();
+export const tokenBlacklist = new Map();
 const idleTimeoutMs = IDLE_MS;
 // Field-task/chainage accounts (client/src/App.js:38 already special-cases
 // this same account list to a 30-minute idle allowance for its own local
@@ -51,7 +51,7 @@ let activeTokensReady = false;
 // actually fixes the bottleneck rather than just widening the pool (which
 // would still pay a DB round trip on every single tile request).
 const SESSION_CACHE_TTL_MS = Number(process.env.SESSION_CACHE_TTL_MS || 5000);
-const sessionCache = new Map(); // tokenHash -> { entry, userId, cachedAt }
+export const sessionCache = new Map(); // tokenHash -> { entry, userId, cachedAt }
 
 const invalidateSessionCache = (token) => {
   if (!token) return;
@@ -89,7 +89,7 @@ export const parseCookies = (cookieHeader) => {
 export const getClientIp = (req) =>
   String(req.ip || req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
 
-const purgeExpiredTokens = () => {
+export const purgeExpiredTokens = () => {
   const now = Date.now();
   for (const [token, expMs] of tokenBlacklist.entries()) {
     if (!expMs || expMs <= now) {
@@ -97,6 +97,17 @@ const purgeExpiredTokens = () => {
     }
   }
 };
+
+// Entries past their TTL are never read again, so drop them by age.
+export const evictStaleSessions = () => {
+  const now = Date.now();
+  for (const [tokenHash, cached] of sessionCache.entries()) {
+    if (now - cached.cachedAt >= SESSION_CACHE_TTL_MS) sessionCache.delete(tokenHash);
+  }
+};
+
+// Timer instead of a full scan on every request; unref so it never blocks exit.
+setInterval(() => { purgeExpiredTokens(); evictStaleSessions(); }, 60 * 1000).unref();
 
 export const blacklistToken = (token, expSeconds) => {
   if (!token) return;
@@ -442,7 +453,6 @@ export const verifyToken = async (req, res, next) => {
     return res.status(401).json({ message: 'Unauthorized' });
   }
   try {
-    purgeExpiredTokens();
     if (tokenBlacklist.has(token)) {
       return res.status(401).json({ message: 'Unauthorized' });
     }
@@ -514,7 +524,6 @@ export const tryVerifyToken = async (req, res, next) => {
     return next();
   }
   try {
-    purgeExpiredTokens();
     if (tokenBlacklist.has(token)) {
       return next();
     }
