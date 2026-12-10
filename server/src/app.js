@@ -136,6 +136,8 @@ app.use(
   })
 );
 
+// Public endpoint: parse it with its own small limit first, or the 15 MB reader below accepts it.
+app.use('/api/telemetry', express.json({ limit: '256kb' }));
 app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || '15mb' }));
 app.use(helmet({
   contentSecurityPolicy: {

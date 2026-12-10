@@ -6,6 +6,7 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { pool } from '../config/db.js';
 import { fieldTaskUsernames } from '../utils/cityAccess.js';
+import { logThrottled } from '../utils/logThrottled.js';
 import {
   IDLE_MS, FIELD_TASK_IDLE_MS, MAX_LIFETIME_MS, ROTATE_AFTER_MS, ROTATION_OVERLAP_MS,
   TOKEN_TTL_MS, isPastMaxLifetime, tokenLifetimeMs,
@@ -609,7 +610,9 @@ export const auditLogger = (req, res, next) => {
         ua: req.headers['user-agent'] || ''
       }) + '\n';
       fs.mkdir(path.dirname(AUDIT_LOG_FILE), { recursive: true }, () => {
-        fs.appendFile(AUDIT_LOG_FILE, line, () => {});
+        fs.appendFile(AUDIT_LOG_FILE, line, (err) => {
+          if (err) logThrottled(`audit log write failed: ${err.message}`);
+        });
       });
     } catch {}
   });

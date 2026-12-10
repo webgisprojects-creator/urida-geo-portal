@@ -88,3 +88,14 @@ test('empty tiles keep being shared after the file system link limit is reached'
   assert.equal((await fs.promises.stat(path.join(root, 'second.png'))).ino, after.ino);
   assert.deepEqual(await fs.promises.readFile(path.join(root, 'first.png')), buffer);
 });
+
+test('logThrottled prints once per window', async () => {
+  const { logThrottled } = await import('../src/utils/logThrottled.js');
+  const orig = console.error; let n = 0; console.error = () => { n++; };
+  try {
+    assert.equal(logThrottled('x', 60_000, 1_000_000), true);
+    assert.equal(logThrottled('x', 60_000, 1_030_000), false);
+    assert.equal(logThrottled('x', 60_000, 1_061_000), true);
+  } finally { console.error = orig; }
+  assert.equal(n, 2);
+});

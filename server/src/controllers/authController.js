@@ -10,6 +10,7 @@ import { saveCaptcha, takeCaptcha, readCaptchaAnswer } from '../utils/captchaSto
 import { renderCaptchaPng, CAPTCHA_CHARS } from '../utils/captchaImage.js';
 import { buildCaptchaWav } from '../utils/captchaAudio.js';
 import { tokenLifetimeMs } from '../utils/sessionLimits.js';
+import { logThrottled } from '../utils/logThrottled.js';
 
 // One account, up to this many devices logged in at once (e.g. phone +
 // browser) — logging in on one more evicts only the single oldest
@@ -270,7 +271,9 @@ const logEvent = (type, username, extra = {}) => {
     const logFile = path.join(process.cwd(), 'server', 'logs', 'audit.log');
     fs.mkdirSync(path.dirname(logFile), { recursive: true });
     fs.appendFileSync(logFile, line);
-  } catch {}
+  } catch (err) {
+    logThrottled(`audit log write failed: ${err.message}`);
+  }
 };
 
 // Used by the server tests, which run in the same process. No route calls this.
