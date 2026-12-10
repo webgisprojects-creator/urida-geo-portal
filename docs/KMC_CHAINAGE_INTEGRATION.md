@@ -3,6 +3,14 @@
 Status: design written 2026-12-10. Items marked **(built)** were checked on pre-prod by using the portal like a user. Items marked **(to build)** are not built yet.
 Diagrams are Mermaid, so GitHub and VS Code (Markdown preview) draw them.
 
+## Update 2026-12-11 (overrides the older text below where they differ)
+
+- **No link key for now.** KMC changes only the address: `https://27.100.38.133/chainage?...` with the same parameters. The old path `/login/Login2.html` also forwards there. This replaces `k=<key>` in sections 3, 7, 8 (item 1) and 9 (question 3).
+- **Sign-in:** the officer signs in once per phone with the shared `chainage` account. It lasts 30 days at most and ends after 14 days without use. Wrong passwords do not lock this account.
+- `city=kanpur` is not needed in the link.
+- **Still to build:** server ward check (item 2), send a patch to KMC once per project across officers (item 4), view-only screen for a link without zone and ward, Back to KMC (item 7), comma lists in `zone`/`ward`.
+- The `chainage` sign-in is limited to Kanpur (`FIELD_TASK_CITY` changes it).
+
 ## 1. The scenario
 
 KMC (Kanpur Municipal Corporation, Kanpur only) runs project work in its own system and Android app. For field work on a road, the app opens the URIDA portal in a browser or web view with a link that carries the task: `project_id`, `user_id` (the KMC officer), `zone`, `ward`, `latitude`, `longitude`, `title`.

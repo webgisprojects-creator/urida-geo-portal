@@ -536,3 +536,34 @@ test('map-project-patches skips a patch another user already mapped to the same 
     { project_id: 8, user_id: 'u2', patch_id: 'RK1P20T60' },
   ]);
 });
+
+// ---- KMC field-task sign-in ----
+test('the field-task sign-in lasts, is never renewed and tells the browser its idle limit', async () => {
+  await addUser('chainage', { city: null });
+  const signedIn = await login('chainage', { redirect: '/chainage?project_id=1' });
+  assert.equal(signedIn.status, 200);
+  const cookie = signedIn.headers.getSetCookie().find((c) => c.startsWith('auth_token='));
+  assert.equal(Number(/Max-Age=(\d+)/i.exec(cookie)[1]), 30 * 24 * 60 * 60);
+  await new Promise((resolve) => setTimeout(resolve, 1200)); // past SESSION_ROTATE_AFTER_MS
+  const profile = await call('/api/auth/profile', { as: 'chainage' });
+  assert.equal(profile.status, 200);
+  assert.equal(profile.headers.getSetCookie().some((c) => c.startsWith('auth_token=')), false);
+  assert.equal(profile.json.user.idle_ms, 30 * 60 * 1000);
+  assert.equal(profile.json.user.city, 'kanpur');
+  const other = await call('/api/road-networks/ghaziabad/dss/streetLight/rows?limit=1', { as: 'chainage' });
+  assert.equal(other.status, 403, 'no other city');
+});
+
+test('wrong passwords never lock the shared field-task account', async () => {
+  const redirect = '/chainage?project_id=1';
+  for (let i = 0; i < 6; i += 1) {
+    assert.equal((await login('chainage', { password: 'Wrong-9-password!', redirect })).status, 401);
+  }
+  assert.equal((await login('chainage', { redirect })).status, 200);
+});
+
+test('the old KMC link path leads to the field-task page with its query', async () => {
+  const response = await fetch(`${base}/login/Login2.html?project_id=5&zone=1&title=A%20B`, { redirect: 'manual' });
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.get('location'), '/chainage?project_id=5&zone=1&title=A%20B');
+});

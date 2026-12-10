@@ -10,6 +10,7 @@ import ForceChangePassword from "./pages/Login/ForceChangePassword.jsx";
 
 import SessionWarning, { REASON_KEY, SignOutNotice } from "./components/SessionWarning";
 import { startSessionTimer } from "./utils/sessionTimer";
+import { isFieldTaskPath, pendingFieldTask, signOutTarget } from "./utils/fieldTaskLink";
 
 const DSS = lazy(() => import("./components/DSS"));
 
@@ -36,14 +37,9 @@ function App() {
     const defaultIdleMs = Number.isFinite(configuredIdleMs) && configuredIdleMs > 0
       ? configuredIdleMs
       : 15 * 60 * 1000;
-    // The shared field-task "chainage" account is used across many short
-    // KMC visits spread through a shift — the app's normal idle default
-    // would log someone out mid-task far too aggressively for how this
-    // account is actually used in the field.
-    const isChainageAccount = String(session.user?.username || "").toLowerCase() === "chainage";
-
     const stop = startSessionTimer({
-      idleMs: isChainageAccount ? 30 * 60 * 1000 : defaultIdleMs,
+      // The server sends idle_ms for accounts with their own limit (field-task).
+      idleMs: session.user.idle_ms || defaultIdleMs,
       endsAt: session.user.session_ends_at,
       onWarning: setWarning,
       onSignOut: async (reason) => {
@@ -53,8 +49,9 @@ function App() {
           await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
         } catch {
         } finally {
+          const target = signOutTarget(window.location.pathname, window.location.search);
           setSession({ loading: false, user: null });
-          window.location.replace("/");
+          window.location.replace(target);
         }
       },
     });
@@ -117,10 +114,7 @@ function App() {
     // round trip, or the task is silently lost the moment someone hits the
     // link while logged out. Only these field-task links preserve their
     // full query string on redirect; other routes keep the old behavior.
-    const isFieldTaskLink =
-      location.pathname === "/chainage" ||
-      new URLSearchParams(location.search).get("mode") === "CHAINAGE";
-    if (isFieldTaskLink) {
+    if (isFieldTaskPath(redirectPath)) {
       return (
         <Navigate
           to={`/?redirect=${encodeURIComponent(redirectPath)}`}
@@ -167,7 +161,9 @@ function App() {
               path="/"
               element={
                 session.loading ? null : session.user ? (
-                  String(session.user?.role || "").toLowerCase() === "admin" ? (
+                  pendingFieldTask(window.location.search) && !session.user.must_change_password ? (
+                    <Navigate to={pendingFieldTask(window.location.search)} replace />
+                  ) : String(session.user?.role || "").toLowerCase() === "admin" ? (
                     <Navigate to="/admin" replace />
                   ) : (
                     <Navigate to="/home" replace />

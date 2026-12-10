@@ -4,6 +4,7 @@ import rateLimit from 'express-rate-limit';
 import { getCaptcha, getCaptchaAudio, login, profile, logout, changePassword } from '../controllers/authController.js';
 import { verifyToken, tryVerifyToken, getClientIp } from '../middleware/authMiddleware.js';
 import { DatabaseRateStore } from '../utils/rateStore.js';
+import { fieldTaskUsernames } from '../utils/cityAccess.js';
 
 const router = express.Router();
 
@@ -17,7 +18,8 @@ const captchaLimiter = rateLimit({
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 5,
+  // Officers on one mobile network share an address and the field-task account.
+  max: (req) => (fieldTaskUsernames().has(String(req.body?.username || '').trim().toLowerCase()) ? 30 : 5),
   standardHeaders: true,
   legacyHeaders: false,
   skipSuccessfulRequests: true,
