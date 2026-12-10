@@ -6,6 +6,8 @@ test("recognises field-task links only", () => {
   expect(isFieldTaskPath("/dashboard?city=kanpur")).toBe(false);
   expect(isFieldTaskPath("//evil.example/chainage")).toBe(false);
   expect(isFieldTaskPath("https://evil.example/chainage")).toBe(false);
+  expect(isFieldTaskPath("/\\evil.example/chainage")).toBe(false);
+  expect(isFieldTaskPath("/\\[/chainage")).toBe(false);
   expect(isFieldTaskPath(null)).toBe(false);
 });
 

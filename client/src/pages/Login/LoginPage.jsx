@@ -1,6 +1,7 @@
 /* Login and session bootstrap for URIDA portal users. */
 import React, { useState, useEffect, useRef } from "react";
 import "./LoginPage.css";
+import { isLocalPath, pendingFieldTask } from "../../utils/fieldTaskLink";
 
 const cmYogi = require("../../assets/Login/CM-Yogi-PNG.png");
 // The client's CM Grids photos, one per file, in showcase order.
@@ -37,8 +38,6 @@ const ceo = require("../../assets/Login/portraits/mahendra-singh.jpg");
 const uridaMark = require("../../assets/Login/urida_mark.png");
 const upEmblem = require("../../assets/Login/up_emblem.png");
 const rsacMark = require("../../assets/Login/rsac_mark.png");
-
-import { pendingFieldTask } from "../../utils/fieldTaskLink";
 
 // Small, readable build marker in the footer corner.
 const APP_VERSION = "26.7.10";
@@ -235,12 +234,7 @@ export default function LoginPage() {
       const params = new URLSearchParams(window.location.search);
       const redirect = params.get("redirect");
 
-      const safeRedirect =
-        redirect &&
-        redirect.startsWith("/") &&
-        !redirect.startsWith("//")
-          ? redirect
-          : null;
+      const safeRedirect = isLocalPath(redirect) ? redirect : null;
 
       // A temporary (admin-reset) password must not land the user straight
       // in the dashboard — see App.js's Protected guard, which enforces
