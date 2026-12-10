@@ -17,7 +17,7 @@ import ImageWMS from "ol/source/ImageWMS";
 import VectorSource from "ol/source/Vector";
 import GeoJSON from "ol/format/GeoJSON";
 import Feature from "ol/Feature";
-import { getCenter, buffer as bufferExtent, getWidth, getHeight, createEmpty, extend, intersects as extentsIntersect } from "ol/extent";
+import { getCenter, buffer as bufferExtent, getWidth, getHeight, createEmpty, extend, isEmpty as isEmptyExtent, intersects as extentsIntersect } from "ol/extent";
 import { defaults as defaultControls } from "ol/control";
 import { Style, Stroke, Fill, Circle as CircleStyle, Icon } from "ol/style";
 import Point from "ol/geom/Point";
@@ -68,6 +68,7 @@ import { resolveDssModule, dssLegendKeyFromRule, DSS_MODULE_ORDER } from "../ass
 import MapLegend from "./MapLegend";
 import Overlay from "ol/Overlay";
 import { drawWatermark } from "../utils/gisExport"; //chainage
+import { chooseEntryView } from "../utils/kmcEntryView";
 import rsacBanner from "../assets/Login/rsac_banner2.png"; //chainage
 import { getGeoserverBase } from "../utils/geoserverBase";
 import { getLcluInfo, lcluSig } from "../utils/layerCatalog";
@@ -1553,6 +1554,9 @@ const MapContainer = forwardRef(({
 `)}`;
   const urlLocationMarkerSourceRef = useRef(new VectorSource());//chainage
   const urlLocationMarkerLayerRef = useRef(null);//chainage
+  // Set when the KMC link's lat/long is not in the assigned ward (see "KMC entry view").
+  const entryPointRejectedRef = useRef(false);
+  const entryViewDoneForRef = useRef("");
   // Full-size pin while the worker hasn't picked a road yet ("you were
   // dropped here"); once a road is selected, the pin has done its job and
   // only needs to stay as a low-key reference point, not compete visually
@@ -5138,11 +5142,11 @@ const MapContainer = forwardRef(({
     // Same isFieldTaskMode-equivalent gate as the marker-placement effect —
     // a lat/lon pair alone (no project_id/user_id) isn't a real field-task
     // redirect, so it shouldn't suppress the normal boundary-fit either.
-    const hasUrlTarget =
-      urlParams.has("latitude") &&
-      urlParams.has("longitude") &&
-      !!(urlParams.get("project_id") && urlParams.get("user_id"));
-    if (hasUrlTarget) return; // redirected chainage marker owns the initial view
+    // A KMC link with or without lat/long owns the first view (see the
+    // "KMC entry view" effect): lat/long is not guaranteed to be present or
+    // to belong to the assigned ward.
+    const hasUrlTarget = !!(urlParams.get("project_id") && urlParams.get("user_id"));
+    if (hasUrlTarget) return; // redirected chainage link owns the initial view
     const cityKey = city.toLowerCase();
     const cfg = cityConfig[cityKey] || {};
     // Zone boundary first, ward boundary as the fallback reference when a
@@ -7954,10 +7958,7 @@ const MapContainer = forwardRef(({
       // lat/lon pair alone isn't a real field-task redirect without
       // project_id/user_id too.
       const urlParams = new URLSearchParams(location.search);
-      const hasUrlTarget =
-        urlParams.has("latitude") &&
-        urlParams.has("longitude") &&
-        !!(urlParams.get("project_id") && urlParams.get("user_id"));
+      const hasUrlTarget = !!(urlParams.get("project_id") && urlParams.get("user_id"));
       if (hasUrlTarget && mode === "CHAINAGE") return;
 
       // Toggling Chainage mode on/off (via Dashboard's in-place mode
@@ -9584,7 +9585,7 @@ const MapContainer = forwardRef(({
     const lon = parseFloat(params.get("longitude"));
     const view = mapRef.current?.getView();
 
-    if (!isNaN(lat) && !isNaN(lon)) {
+    if (!isNaN(lat) && !isNaN(lon) && !entryPointRejectedRef.current) {
       const map = mapRef.current;
       const targetCoord = fromLonLat([lon, lat]);
 
@@ -9655,6 +9656,91 @@ const MapContainer = forwardRef(({
     }
 
   }, [mapReady, location.search, mode, fieldTaskWardList]);
+
+  // KMC entry view. The ward in a KMC link is the officer's assignment; its
+  // lat/long is only a hint and can be missing or belong to another ward (a real
+  // link had ward 1 with a point inside ward 12, so the map opened on empty land
+  // and no roads showed). Decide the first view from the ward polygon.
+  // The decision itself lives in utils/kmcEntryView.js.
+  useEffect(() => {
+    if (!mapReady || mode !== "CHAINAGE") return;
+    const params = new URLSearchParams(location.search);
+    if (!params.get("project_id") || !params.get("user_id")) return;
+    const wardNum = Number(params.get("ward"));
+    const zoneNum = Number(params.get("zone"));
+    if (!params.get("ward") || !Number.isFinite(wardNum)) return;
+    const wardLayerName = (cityConfig[city.toLowerCase()] || {}).wardLayer;
+    if (!wardLayerName) return;
+    if (entryViewDoneForRef.current === location.search) return;
+    entryViewDoneForRef.current = location.search;
+
+    let cancelled = false;
+    (async () => {
+      const map = mapRef.current;
+      if (!map) return;
+      const view = map.getView();
+      let features = [];
+      try {
+        features = await fetchBoundaryFeatures(wardLayerName, view.getProjection());
+      } catch {
+        return; // no ward polygon: keep the map's own first view
+      }
+      if (cancelled) return;
+
+      const wardFeatures = features.filter((f) => {
+        const p = f.getProperties?.() || {};
+        const w = Number(p.ward_no);
+        const z = Number(p.zone_no);
+        return w === wardNum && (!Number.isFinite(zoneNum) || !Number.isFinite(z) || z === zoneNum);
+      });
+
+      const lat = parseFloat(params.get("latitude"));
+      const lon = parseFloat(params.get("longitude"));
+      const hasPoint = Number.isFinite(lat) && Number.isFinite(lon);
+      const coord = hasPoint ? fromLonLat([lon, lat]) : null;
+
+      const wardExtent = createEmpty();
+      let insideWard = false;
+      let distance = Infinity;
+      wardFeatures.forEach((f) => {
+        const g = f.getGeometry?.();
+        if (!g) return;
+        extend(wardExtent, g.getExtent());
+        if (!coord) return;
+        if (g.intersectsCoordinate?.(coord)) insideWard = true;
+        const closest = g.getClosestPoint?.(coord);
+        if (closest) distance = Math.min(distance, Math.hypot(closest[0] - coord[0], closest[1] - coord[1]));
+      });
+
+      const decision = chooseEntryView({
+        hasPoint,
+        wardKnown: wardFeatures.length > 0 && !isEmptyExtent(wardExtent),
+        insideWard,
+        distanceToWardM: distance,
+      });
+      if (decision === "none" || decision === "point") return; // the marker effect above handles "point"
+
+      if (decision === "ward-away") {
+        entryPointRejectedRef.current = true;
+        urlLocationMarkerSourceRef.current.clear();
+        showFeatureNotice({
+          feature: "Chainage",
+          message: `The location in this link is not in Ward ${wardNum}. Showing the roads of your assigned ward.`,
+          dedupeKey: `kmc-entry-away|${location.search}`,
+          autoDismissMs: 9000,
+        });
+      }
+      view.fit(wardExtent, {
+        padding: getAutoZoomPadding(false),
+        duration: 800,
+        maxZoom: 17,
+      });
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mapReady, mode, location.search, city]);
 
   const params = new URLSearchParams(location.search);//chainage
   const projectId = params.get("project_id");//chainage

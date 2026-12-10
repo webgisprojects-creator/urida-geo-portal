@@ -501,3 +501,38 @@ test('wrong passwords sent together are all counted', async () => {
   assert.deepEqual(rows[0], { failed_attempts: 5, locked: true });
   assert.equal((await login('guessed')).status, 429, 'the right password waits too');
 });
+
+const createPatch = (body) => send('/api/create-patch', 'boss', 'POST', { city: 'kanpur', road_id: 'RK1', ...body });
+const mapPatches = (user_id, project_id, patchIds) =>
+  send('/api/map-project-patches', 'boss', 'POST', { city: 'kanpur', project_id, user_id, patchIds });
+const mapped = async () =>
+  (await pool.query('SELECT project_id, user_id, patch_id FROM kanpur.project_table ORDER BY project_id, user_id, patch_id')).rows;
+
+test('create-patch refuses the same road and range written in another id style', async () => {
+  await login('boss');
+  const same = await createPatch({ startPoint: 0, endPoint: 130 });
+  assert.equal(same.status, 409);
+  assert.deepEqual([same.json.alreadyExists, same.json.patch_id], [true, 'RK1P0.0T130.0']);
+  const fresh = await createPatch({ startPoint: 20, endPoint: 60 });
+  assert.equal(fresh.status, 200);
+  assert.equal(fresh.json.patch_id, 'RK1P20T60');
+  const again = await createPatch({ startPoint: 20, endPoint: 60 });
+  assert.deepEqual([again.status, again.json.patch_id], [409, 'RK1P20T60']);
+});
+
+test('map-project-patches skips a patch another user already mapped to the same project', async () => {
+  await pool.query('DELETE FROM kanpur.project_table');
+  const first = await mapPatches('u1', 7, ['RK1P20T60']);
+  assert.deepEqual(first.json, { success: true });
+  const repeat = await mapPatches('u1', 7, ['RK1P20T60']);
+  assert.deepEqual(repeat.json, { success: true });
+  const other = await mapPatches('u2', 7, ['RK1P20T60', 'RK1P0.0T130.0']);
+  assert.deepEqual(other.json, { success: true, skipped: [{ patch_id: 'RK1P20T60', road_id: 'RK1', mapped_by: 'u1' }] });
+  const otherProject = await mapPatches('u2', 8, ['RK1P20T60']);
+  assert.deepEqual(otherProject.json, { success: true });
+  assert.deepEqual(await mapped(), [
+    { project_id: 7, user_id: 'u1', patch_id: 'RK1P20T60' },
+    { project_id: 7, user_id: 'u2', patch_id: 'RK1P0.0T130.0' },
+    { project_id: 8, user_id: 'u2', patch_id: 'RK1P20T60' },
+  ]);
+});
