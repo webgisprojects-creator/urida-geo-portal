@@ -8,6 +8,8 @@ test("recognises field-task links only", () => {
   expect(isFieldTaskPath("https://evil.example/chainage")).toBe(false);
   expect(isFieldTaskPath("/\\evil.example/chainage")).toBe(false);
   expect(isFieldTaskPath("/\\[/chainage")).toBe(false);
+  expect(isFieldTaskPath("/\t/evil.example/chainage")).toBe(false);
+  expect(isFieldTaskPath("/\n/[")).toBe(false);
   expect(isFieldTaskPath(null)).toBe(false);
 });
 

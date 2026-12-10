@@ -1,8 +1,10 @@
 /* A field-task (KMC) link carries the whole task in its query, so it has to survive
    the sign-in page, an expired session and a visit to "/". */
+// Browsers read "\\" as "/" and drop tabs and newlines, so either could turn a path
+// into another site's address.
 export const isLocalPath = (path) =>
-  // Browsers read "\\" as "/", so "/\\host" would leave this site.
-  typeof path === "string" && path.startsWith("/") && !path.startsWith("//") && !path.includes("\\");
+  typeof path === "string" && path.startsWith("/") && !path.startsWith("//") &&
+  ![...path].some((c) => c < " " || c === "\\");
 
 export const isFieldTaskPath = (path) => {
   if (!isLocalPath(path)) return false;
