@@ -1,0 +1,95 @@
+/* Phone road list for field-task mode. Colours match .bottom-table and KmcProjectInfo. */
+.ftrc-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ftrc-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  text-align: left;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.15);
+  color: #0f172a;
+  font: 13px/1.35 "Segoe UI", system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.ftrc-card.selected-row {
+  border-color: #1d4ed8;
+  box-shadow: inset 0 0 0 2px #1d4ed8, 0 2px 8px rgba(29, 78, 216, 0.3);
+}
+
+.ftrc-name {
+  font-weight: 700;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.ftrc-id {
+  font-size: 13px;
+  color: #475569;
+}
+
+.ftrc-meta {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.ftrc-empty {
+  padding: 16px;
+  text-align: center;
+  font-size: 14px;
+  color: #0f172a;
+}
+
+/* Header and sizing of the bottom table when it shows cards (class set in Dashboard.jsx) */
+@media (max-width: 600px) {
+  .bottom-table.field-task-cards {
+    max-height: 40dvh;
+  }
+
+  .bottom-table.field-task-cards .table-wrapper {
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .bottom-table.field-task-cards .pagination-controls .table-controls {
+    display: flex;
+    gap: 6px;
+  }
+
+  .bottom-table.field-task-cards .table-controls button {
+    flex: 1;
+    min-height: 40px;
+    font-size: 13px;
+  }
+
+  .bottom-table.field-task-cards .pagination-btn--arrow {
+    min-width: 40px;
+    min-height: 40px;
+    font-size: 14px;
+  }
+
+  .bottom-table.field-task-cards .page-numbers,
+  .bottom-table.field-task-cards .road-count-badge {
+    font-size: 13px !important;
+  }
+
+  /* Apply and Clear only make sense once Multi is on; Back only when there is somewhere to go back to */
+  .bottom-table.field-task-cards:not(.field-task-cards--multi) .table-apply-btn,
+  .bottom-table.field-task-cards:not(.field-task-cards--multi) .table-clear-btn,
+  .bottom-table.field-task-cards .table-back-btn:disabled {
+    display: none;
+  }
+}
