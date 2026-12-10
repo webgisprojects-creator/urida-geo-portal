@@ -43,7 +43,7 @@ export default function KmcProjectInfo({ projectId, title }) {
         </button>
       </div>
       {title && <p className="kmc-info-title">{title}</p>}
-      {(state.status === "loading" || state.status === "idle") && <p className="kmc-info-msg">Loading...</p>}
+      {(state.status === "loading" || state.status === "idle") && <p className="kmc-info-msg">Loading project information. The first time can take up to a minute.</p>}
       {state.status === "error" && (
         <p className="kmc-info-msg kmc-info-error">
           Could not load project information. Try again.{" "}

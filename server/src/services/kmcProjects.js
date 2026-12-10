@@ -43,7 +43,8 @@ export function createKmcProjects({
   getUrl = () => process.env.KMC_FULLDATA_URL || DEFAULT_KMC_FULLDATA_URL,
   now = Date.now,
   ttlMs = 15 * 60 * 1000,
-  timeoutMs = 20000,
+  // KMC's server needs about 25 to 30 s to send the whole list (7.7 MB), so 20 s always failed.
+  timeoutMs = 120000,
 } = {}) {
   let map = null; // Map(project_id string -> record)
   let loadedAt = 0;
@@ -67,21 +68,32 @@ export function createKmcProjects({
     loadedAt = now();
   }
 
+  function startLoad() {
+    inflight ||= load().finally(() => { inflight = null; });
+    return inflight;
+  }
+
+  // Called at server start and on a timer so officers do not wait for KMC's slow API.
+  function warm() {
+    if (!getKey()) return Promise.resolve();
+    if (map && now() - loadedAt < ttlMs) return Promise.resolve();
+    return startLoad().catch((err) => console.error("[kmc] fulldata warm-up failed:", err.message));
+  }
+
   async function getProject(projectId) {
     if (!getKey()) throw new KmcNotConfiguredError("KMC integration is not configured");
-    if (!map || now() - loadedAt >= ttlMs) {
-      inflight ||= load().finally(() => { inflight = null; });
-      try {
-        await inflight;
-      } catch (err) {
-        if (!map) throw err; // stale-if-error: keep serving the old copy
-        console.error("[kmc] fulldata refresh failed, serving stale cache:", err.message);
-      }
+    if (!map) {
+      // Nothing cached yet: this caller has to wait for the (slow) first load.
+      startLoad();
+      await inflight;
+    } else if (now() - loadedAt >= ttlMs) {
+      // Stale-while-revalidate: answer from the old copy now, refresh in the background.
+      startLoad().catch((err) => console.error("[kmc] fulldata refresh failed, serving stale cache:", err.message));
     }
     return map.get(String(projectId)) || null;
   }
 
-  return { getProject };
+  return { getProject, warm };
 }
 
 export const kmcProjects = createKmcProjects();
