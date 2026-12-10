@@ -1,0 +1,100 @@
+.kmc-info-btn {
+  position: fixed;
+  z-index: 1200;
+  right: 12px;
+  bottom: 84px;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 999px;
+  background: #1d4ed8;
+  color: #fff;
+  font: 600 14px "Segoe UI", system-ui, sans-serif;
+  box-shadow: 0 6px 18px rgba(29, 78, 216, 0.4);
+  cursor: pointer;
+}
+
+.kmc-info-panel {
+  position: fixed;
+  z-index: 1300;
+  right: 12px;
+  bottom: 84px;
+  width: min(380px, calc(100vw - 24px));
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+  padding: 14px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.3);
+  color: #0f172a;
+  font: 14px/1.4 "Segoe UI", system-ui, sans-serif;
+}
+
+.kmc-info-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.kmc-info-head h3 {
+  margin: 0;
+  font-size: 15px;
+  color: #1d4ed8;
+}
+
+.kmc-info-close {
+  border: 0;
+  background: none;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  color: #475569;
+}
+
+.kmc-info-title {
+  margin: 0 0 8px;
+  font-weight: 600;
+}
+
+.kmc-info-grid {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 4px 10px;
+  margin: 0;
+}
+
+.kmc-info-grid dt {
+  color: #64748b;
+}
+
+.kmc-info-grid dd {
+  margin: 0;
+  word-break: break-word;
+}
+
+.kmc-info-patches {
+  margin-top: 10px;
+}
+
+.kmc-info-patches summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.kmc-info-patches ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+.kmc-info-msg {
+  margin: 4px 0;
+}
+
+.kmc-info-error {
+  color: #b91c1c;
+}
