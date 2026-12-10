@@ -85,3 +85,33 @@ test('handler: roles, validation, not-found, 503', async () => {
   assert.equal(r.code, 503);
   assert.equal(r.body.error, 'KMC integration is not configured');
 });
+
+test('warm() loads the list before anyone asks and does nothing while it is fresh', async () => {
+  const { svc, calls, tick } = make();
+  await svc.warm();
+  assert.equal(calls.length, 1);
+  assert.equal((await svc.getProject(5)).project_id, 5);
+  assert.equal(calls.length, 1);
+  await svc.warm();
+  assert.equal(calls.length, 1);
+  tick(1001);
+  await svc.warm();
+  assert.equal(calls.length, 2);
+  const noKey = make({ getKey: () => '' });
+  await noKey.svc.warm();
+  assert.equal(noKey.calls.length, 0);
+});
+
+test('a stale list is answered at once while the refresh runs in the background', async () => {
+  const { svc, calls, tick, setImpl } = make();
+  await svc.getProject(5);
+  tick(1001);
+  let release;
+  setImpl(() => new Promise((resolve) => { release = () => resolve(ok([rec(5, { project_file_no: 'NEW' })])); }));
+  const old = await svc.getProject(5); // does not wait for the slow refresh
+  assert.equal(old.file_no, 'F-1');
+  assert.equal(calls.length, 2);
+  release();
+  await new Promise((r) => setImmediate(r));
+  assert.equal((await svc.getProject(5)).file_no, 'NEW');
+});
