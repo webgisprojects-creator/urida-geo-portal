@@ -38,13 +38,16 @@ const uridaMark = require("../../assets/Login/urida_mark.png");
 const upEmblem = require("../../assets/Login/up_emblem.png");
 const rsacMark = require("../../assets/Login/rsac_mark.png");
 
+import { pendingFieldTask } from "../../utils/fieldTaskLink";
+
 // Small, readable build marker in the footer corner.
 const APP_VERSION = "26.7.10";
 
 const API_BASE_URL = "/api/auth";
 
 export default function LoginPage() {
-  const [showLogin, setShowLogin] = useState(false);
+  // An officer arriving from a KMC link gets the sign-in form straight away.
+  const [showLogin, setShowLogin] = useState(() => Boolean(pendingFieldTask(window.location.search)));
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);

@@ -9,7 +9,7 @@ import { blacklistToken, storeActiveToken, clearActiveTokensForUser, getSessionI
 import { saveCaptcha, takeCaptcha, readCaptchaAnswer } from '../utils/captchaStore.js';
 import { renderCaptchaPng, CAPTCHA_CHARS } from '../utils/captchaImage.js';
 import { buildCaptchaWav } from '../utils/captchaAudio.js';
-import { tokenLifetimeMs } from '../utils/sessionLimits.js';
+import { tokenLifetimeMs, FIELD_TASK_IDLE_MS, FIELD_TASK_TTL_MS, MAX_LIFETIME_MS } from '../utils/sessionLimits.js';
 
 // One account, up to this many devices logged in at once (e.g. phone +
 // browser) — logging in on one more evicts only the single oldest
@@ -401,7 +401,10 @@ export const login = async (req, res) => {
     // must always be able to get back in. Failed attempts are still logged
     // below (logEvent runs unconditionally) for audit/debugging.
     const isAdmin = isAdminRole(user.role);
-    const supportsLockout = Boolean(columns.failedAttemptsCol && columns.lockUntilCol) && !isAdmin;
+    // The shared field-task account is not locked either: one officer's typing mistakes
+    // would lock out all of them. The CAPTCHA and the per-address limit still apply.
+    const isFieldTaskAccount = FIELD_TASK_ONLY_USERNAMES.has(String(user.username).toLowerCase());
+    const supportsLockout = Boolean(columns.failedAttemptsCol && columns.lockUntilCol) && !isAdmin && !isFieldTaskAccount;
     const lockUntil = user.lock_until ? new Date(user.lock_until) : null;
     if (supportsLockout && lockUntil && lockUntil.getTime() > Date.now()) {
       logEvent('login_failed', username, { ip: req.ip });
@@ -470,7 +473,6 @@ export const login = async (req, res) => {
     // sets for this account is meant to keep working indefinitely too, so
     // it never goes through the forced-change flow even if
     // must_change_password was set on it by a generic admin action.
-    const isFieldTaskAccount = FIELD_TASK_ONLY_USERNAMES.has(String(user.username).toLowerCase());
     const mustChangePassword = isFieldTaskAccount ? false : Boolean(user.must_change_password);
     const payload = {
       user_id: userIdForToken,
@@ -480,7 +482,9 @@ export const login = async (req, res) => {
       must_change_password: mustChangePassword,
     };
     const issuedAt = new Date();
-    const lifetimeMs = tokenLifetimeMs(issuedAt);
+    const lifetimeMs = isFieldTaskAccount
+      ? tokenLifetimeMs(issuedAt, issuedAt.getTime(), MAX_LIFETIME_MS, FIELD_TASK_TTL_MS)
+      : tokenLifetimeMs(issuedAt);
     const token = jwt.sign({ ...payload, jti: crypto.randomUUID() }, secret, { expiresIn: Math.ceil(lifetimeMs / 1000) });
     await openSession({
       token,
@@ -644,5 +648,9 @@ export const profile = async (req, res) => {
       console.error('session renewal failed:', err?.message || err);
     }
   }
-  return res.json({ success: true, user: { ...req.user, session_ends_at: req.sessionEndsAt } });
+  // The browser's own idle timer must use the same limit as the server.
+  const idle = FIELD_TASK_ONLY_USERNAMES.has(String(req.user.username || '').toLowerCase())
+    ? { idle_ms: FIELD_TASK_IDLE_MS }
+    : {};
+  return res.json({ success: true, user: { ...req.user, ...idle, session_ends_at: req.sessionEndsAt } });
 };
