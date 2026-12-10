@@ -10,6 +10,7 @@ import { canReadCity, requireOwnCity } from '../src/middleware/cityScope.js';
 import { renderCaptchaPng, CAPTCHA_CHARS } from '../src/utils/captchaImage.js';
 import { buildCaptchaWav } from '../src/utils/captchaAudio.js';
 import { tryStoreEmptyTile } from '../src/cache/emptyTile.js';
+import { viewsManagedByJob } from '../src/utils/mvManaged.js';
 
 test('a user with a city reads only that city', () => {
   const user = { role: 'junior_engineer', city: 'Agra ' };
@@ -87,4 +88,21 @@ test('empty tiles keep being shared after the file system link limit is reached'
   assert.notEqual(after.ino, before);
   assert.equal((await fs.promises.stat(path.join(root, 'second.png'))).ino, after.ino);
   assert.deepEqual(await fs.promises.readFile(path.join(root, 'first.png')), buffer);
+});
+
+test('the app leaves views alone only for cities the sync job manages', async () => {
+  const db = (installed, cities) => ({
+    query: async (sql, values) => (sql.includes('to_regclass')
+      ? { rows: [{ installed }] }
+      : { rows: cities.includes(values[0]) ? [{}] : [] }),
+  });
+  assert.equal(await viewsManagedByJob(db(true, ['agra']), 'agra'), true);
+  assert.equal(await viewsManagedByJob(db(true, ['agra']), 'lucknow'), false);
+  assert.equal(await viewsManagedByJob(db(false, ['agra']), 'agra'), false);
+});
+
+test('if the sync job cannot be asked, the app behaves as before', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const broken = { query: async () => { throw new Error('permission denied for schema mv_sync'); } };
+  assert.equal(await viewsManagedByJob(broken, 'agra'), false);
 });

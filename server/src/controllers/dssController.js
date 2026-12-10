@@ -5,6 +5,7 @@
 // commented out.
 import { pool } from '../config/db.js';
 import { citySchemaMap, getCityUtmEpsg, getCityOwnershipConfig } from '../config/cityConfig.js';
+import { viewsManagedByJob } from '../utils/mvManaged.js';
 
 const roadTableCache = new Map();
 const tableColumnsCache = new Map();
@@ -286,6 +287,8 @@ const ensureUnderdevelopedView = async (city, options = {}) => {
     geomSelect = `ST_Transform(ST_SetSRID(${geomExpr}, ${utmSrid}), 4326)`;
   }
 
+  if (await viewsManagedByJob(pool, schema)) return { schema, mvName, mvQualified };
+
   const existsQ = `
     SELECT 1 FROM pg_matviews WHERE schemaname = $1 AND matviewname = $2
   `;
@@ -398,6 +401,7 @@ const ensureStreetLightView = async (city) => {
 
   const mvShort = `mv_${cityKey}_street_light`;
   const mvName = `${quoteIdentifier(roadSchema)}.${quoteIdentifier(mvShort)}`;
+  if (await viewsManagedByJob(pool, roadSchema)) return { mvName, mvShort, roadSchema };
   const metaTable = await ensureRefreshMetaTable(roadSchema);
   const refreshAfterMs = Number(process.env.MV_REFRESH_AFTER_MS || 15 * 24 * 60 * 60 * 1000);
 
@@ -529,6 +533,21 @@ const ensureEncroachmentSummaryView = async (city, options = {}) => {
     AND ${rowMeterExpr} IS NOT NULL`;
   const zoneTextExpr = `COALESCE(NULLIF(trim(${zoneExpr}::text), ''), 'UNKNOWN')`;
 
+  const result = {
+    schema,
+    table,
+    mvName,
+    mvQualified,
+    ownershipCode,
+    zoneCol,
+    ownershipCol,
+    rowAprCol,
+    rowMeterCol,
+    ownershipFilter,
+    zoneTextExpr,
+  };
+  if (await viewsManagedByJob(pool, schema)) return result;
+
   const existsQ = `
     SELECT 1 FROM pg_matviews WHERE schemaname = $1 AND matviewname = $2
   `;
@@ -577,19 +596,7 @@ const ensureEncroachmentSummaryView = async (city, options = {}) => {
     );
   }
 
-  return {
-    schema,
-    table,
-    mvName,
-    mvQualified,
-    ownershipCode,
-    zoneCol,
-    ownershipCol,
-    rowAprCol,
-    rowMeterCol,
-    ownershipFilter,
-    zoneTextExpr,
-  };
+  return result;
 };
 
 export const refreshUnderdevelopedAnalysis = async (req, res) => {
