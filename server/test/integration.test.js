@@ -549,6 +549,9 @@ test('the field-task sign-in lasts, is never renewed and tells the browser its i
   assert.equal(profile.status, 200);
   assert.equal(profile.headers.getSetCookie().some((c) => c.startsWith('auth_token=')), false);
   assert.equal(profile.json.user.idle_ms, 30 * 60 * 1000);
+  assert.equal(profile.json.user.city, 'kanpur');
+  const other = await call('/api/road-networks/ghaziabad/dss/streetLight/rows?limit=1', { as: 'chainage' });
+  assert.equal(other.status, 403, 'no other city');
 });
 
 test('wrong passwords never lock the shared field-task account', async () => {

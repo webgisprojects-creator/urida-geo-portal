@@ -9,7 +9,7 @@ Diagrams are Mermaid, so GitHub and VS Code (Markdown preview) draw them.
 - **Sign-in:** the officer signs in once per phone with the shared `chainage` account. It lasts 30 days at most and ends after 14 days without use. Wrong passwords do not lock this account.
 - `city=kanpur` is not needed in the link.
 - **Still to build:** server ward check (item 2), send a patch to KMC once per project across officers (item 4), view-only screen for a link without zone and ward, Back to KMC (item 7), comma lists in `zone`/`ward`.
-- **Open:** the `chainage` account has no city set, so it can read every city.
+- The `chainage` sign-in is limited to Kanpur (`FIELD_TASK_CITY` changes it).
 
 ## 1. The scenario
 

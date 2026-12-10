@@ -478,7 +478,9 @@ export const login = async (req, res) => {
       user_id: userIdForToken,
       username: user.username,
       role: user.role || 'user',
-      city: user.city || null,
+      // The shared field-task account has no city of its own and is used only by KMC (Kanpur):
+      // its sign-in is limited to that city, so a leaked password opens no other.
+      city: user.city || (isFieldTaskAccount ? process.env.FIELD_TASK_CITY || 'kanpur' : null),
       must_change_password: mustChangePassword,
     };
     const issuedAt = new Date();
