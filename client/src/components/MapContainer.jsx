@@ -9672,20 +9672,28 @@ const MapContainer = forwardRef(({
     const wardLayerName = (cityConfig[city.toLowerCase()] || {}).wardLayer;
     if (!wardLayerName) return;
     if (entryViewDoneForRef.current === location.search) return;
-    entryViewDoneForRef.current = location.search;
 
+    // "Done" is recorded only once the decision has been applied. It used to be set
+    // here, before the (slow) boundary download: if this effect was torn down while
+    // the download was running, the answer was dropped and never asked for again, and
+    // the officer was left on the whole-city view.
     let cancelled = false;
     (async () => {
       const map = mapRef.current;
       if (!map) return;
       const view = map.getView();
       let features = [];
-      try {
-        features = await fetchBoundaryFeatures(wardLayerName, view.getProjection());
-      } catch {
-        return; // no ward polygon: keep the map's own first view
+      for (let attempt = 0; attempt < 3 && !features.length; attempt += 1) {
+        try {
+          features = await fetchBoundaryFeatures(wardLayerName, view.getProjection());
+        } catch {
+          features = [];
+        }
+        if (cancelled) return;
+        if (!features.length && attempt < 2) await new Promise((resolve) => setTimeout(resolve, 2500));
+        if (cancelled) return;
       }
-      if (cancelled) return;
+      if (!features.length) return; // no ward polygon: keep the map's own first view
 
       const wardFeatures = features.filter((f) => {
         const p = f.getProperties?.() || {};
@@ -9718,6 +9726,7 @@ const MapContainer = forwardRef(({
         insideWard,
         distanceToWardM: distance,
       });
+      entryViewDoneForRef.current = location.search;
       if (decision === "none" || decision === "point") return; // the marker effect above handles "point"
 
       if (decision === "ward-away") {
