@@ -30,6 +30,15 @@ import lcluFireStationIcon from "../assets/LCLU_Icons/Fire Station.png";
 import lcluCommunicationIcon from "../assets/LCLU_Icons/communication_point.png";
 import lcluCommunityToiletIcon from "../assets/LCLU_Icons/community_toilet.png";
 import { getGeoserverBase } from "../utils/geoserverBase";
+import { cachedFetchJson } from "../utils/cappedCache";
+
+// One shared GetLegendGraphic JSON per url; failures (non-ok / network) are not cached.
+const legendJsonCache = new Map();
+const fetchLegendJson = (url) =>
+  cachedFetchJson(legendJsonCache, url, async (u) => {
+    const res = await fetch(u);
+    return res.ok ? res.json() : null;
+  });
 const GEOSERVER_BASE = getGeoserverBase();
 
 const ATTRIBUTE_MAPPING = {
@@ -109,8 +118,7 @@ const LcluLegendEntry = ({ item, icon, count, city }) => {
     if (icon || !item.layer) { setRules([]); return undefined; }
     let alive = true;
     const styleParam = item.style ? `&STYLE=${encodeURIComponent(item.style)}` : "";
-    fetch(`${GEOSERVER_BASE}/wms?REQUEST=GetLegendGraphic&VERSION=1.0.0&FORMAT=application/json&LAYER=${encodeURIComponent(item.layer)}${styleParam}`)
-      .then((res) => (res.ok ? res.json() : null))
+    fetchLegendJson(`${GEOSERVER_BASE}/wms?REQUEST=GetLegendGraphic&VERSION=1.0.0&FORMAT=application/json&LAYER=${encodeURIComponent(item.layer)}${styleParam}`)
       .then((json) => {
         if (!alive) return;
         const list = (json?.Legend?.[0]?.rules || []).map((rule) => {
@@ -231,9 +239,8 @@ const DynamicLegendItem = ({ item, city, roadFilter, extent, specializedTableDat
           item.layer
         )}${styleParam}`;
 
-        const res = await fetch(wmsUrl);
-        if (!res.ok) throw new Error("JSON legend not supported");
-        const json = await res.json();
+        const json = await fetchLegendJson(wmsUrl);
+        if (!json) throw new Error("JSON legend not supported");
 
         if (!isMounted) return;
 
@@ -590,8 +597,7 @@ const BoundaryLegendItem = ({ item, colorOverride }) => {
           item.layer
         )}`;
 
-        const res = await fetch(wmsUrl);
-        const json = await res.json();
+        const json = await fetchLegendJson(wmsUrl);
 
         if (!isMounted) return;
 
