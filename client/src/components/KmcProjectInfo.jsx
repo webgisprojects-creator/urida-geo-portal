@@ -6,9 +6,13 @@ import "./KmcProjectInfo.css";
 export default function KmcProjectInfo({ projectId, title }) {
   const [open, setOpen] = useState(false);
   const [state, setState] = useState({ status: "idle" });
+  // Bumped by Retry. The effect must not depend on state.status: setting "loading" changed it,
+  // which ran the cleanup (abort) of the very request that had just started, so the panel
+  // stayed on "Loading..." for ever.
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (!open || !projectId || state.status !== "idle") return undefined;
+    if (!open || !projectId) return undefined;
     const controller = new AbortController();
     setState({ status: "loading" });
     fetch(`/api/kmc/project-info/${encodeURIComponent(projectId)}`, {
@@ -23,7 +27,7 @@ export default function KmcProjectInfo({ projectId, title }) {
         if (err.name !== "AbortError") setState({ status: "error" });
       });
     return () => controller.abort();
-  }, [open, projectId, state.status]);
+  }, [open, projectId, attempt]);
 
   if (!open) {
     return (
@@ -47,7 +51,7 @@ export default function KmcProjectInfo({ projectId, title }) {
       {state.status === "error" && (
         <p className="kmc-info-msg kmc-info-error">
           Could not load project information. Try again.{" "}
-          <button type="button" onClick={() => setState({ status: "idle" })}>Retry</button>
+          <button type="button" onClick={() => setAttempt((n) => n + 1)}>Retry</button>
         </p>
       )}
       {state.status === "missing" && <p className="kmc-info-msg">KMC has no details for project {projectId}.</p>}
