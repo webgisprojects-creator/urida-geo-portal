@@ -21,6 +21,7 @@ import ChartPanel from "../components/ChartPanel";
 import { cityConfig } from "../assets/configs/cityConfig.js";
 import { useLcluLayers } from "../utils/layerCatalog";
 import KmcProjectInfo from "../components/KmcProjectInfo";
+import FieldTaskRoadCards, { useIsPhone } from "../components/FieldTaskRoadCards";
 import { getGeoserverBase } from "../utils/geoserverBase";
 import { fetchChainageStatus, chainageUnavailableMessage } from "../utils/chainageAvailability"; //chainage
 import { isStreetViewAvailable, streetViewUnavailableMessage } from "../utils/streetViewAvailability";
@@ -1000,6 +1001,7 @@ useEffect(() => {
     });
   }, []);
   const [isTableMinimized, setIsTableMinimized] = useState(false);
+  const isPhone = useIsPhone();
   const [selectedRoadId, setSelectedRoadId] = useState(null);
   const [selectedRoadIds, setSelectedRoadIds] = useState([]);
   const [isMultiSelectMode, setIsMultiSelectMode] = useState(false);
@@ -1214,6 +1216,7 @@ useEffect(() => {
   }, [tableDataset.kind, tableDataset.columns, tableDataset.columnOrder, tableDataset.columnLabelMap, tableRows]);
 
   const tableColumns = tableDataset.kind === "specialized" ? genericTableColumns : roadTableColumns;
+  const showRoadCards = isPhone && isFieldTaskMode && tableDataset.kind === "roads";
 
   // ⭐ NEW: Combine Base Filter + Column Filters
   useEffect(() => {
@@ -4103,7 +4106,7 @@ const dssIndexOfLast =
       {/* ⭐ NEW BOTTOM TABLE */}
       {showRoadTable && (
         <div
-          className={`bottom-table ${isTableMinimized ? "minimized" : ""} ${isFieldTaskMode ? "field-task-table" : ""}`}
+          className={`bottom-table ${isTableMinimized ? "minimized" : ""} ${isFieldTaskMode ? "field-task-table" : ""} ${showRoadCards ? "field-task-cards" : ""} ${showRoadCards && isMultiSelectMode ? "field-task-cards--multi" : ""}`}
         >
           {/* ADD PAGINATION CONTROLS HERE */}
           {/* Simplified Pagination Controls */}
@@ -4312,6 +4315,30 @@ const dssIndexOfLast =
             </div>
           </div>
 
+          {showRoadCards && !isTableMinimized && (
+            <div className="table-wrapper" style={{ order: 1 }}>
+              <FieldTaskRoadCards
+                rows={currentRecords}
+                onSelect={handleRowClick}
+                isSelected={(row) =>
+                  isMultiSelectMode
+                    ? selectedRoadIds.includes(String(getRowSelectionId(row)))
+                    : selectedRoadId != null && String(selectedRoadId) === String(row.road_id)
+                }
+                getRowClass={(row) =>
+                  !chainageCandidateContext.active
+                    ? ""
+                    : String(getRowSelectionId(row)) === String(chainageCandidateContext.road2Id)
+                      ? "chainage-road2-row"
+                      : chainageCandidateContext.candidateRoadIds.includes(String(getRowSelectionId(row)))
+                        ? "chainage-candidate-row"
+                        : ""
+                }
+              />
+            </div>
+          )}
+
+          {!showRoadCards && (
           <div className="table-wrapper" style={{
             order: 1,
             maxHeight: isTableMinimized ? "35px" : "none",
@@ -4438,6 +4465,7 @@ const dssIndexOfLast =
               </tbody>
             </table>
           </div>
+          )}
         </div>
       )}
 
