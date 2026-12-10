@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
-    "test:unit": "node --test test/unit.test.js test/session-limits.test.js test/layer-catalog.test.js test/rule-counts.test.js test/chainage-readiness.test.js",
+    "test:unit": "node --test test/unit.test.js test/session-limits.test.js test/layer-catalog.test.js test/rule-counts.test.js test/chainage-readiness.test.js test/patch-range.test.js",
     "test:integration": "node --test --test-force-exit test/integration.test.js"
   },
   "keywords": [],
