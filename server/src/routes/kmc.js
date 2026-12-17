@@ -3,6 +3,10 @@ import { verifyToken, verifyRole } from "../middleware/authMiddleware.js";
 import { authorizeCityAccess } from "../utils/cityAccess.js";
 import { pool } from "../config/db.js";
 import { chainageDbConfig } from "./chainage.js";
+import { projectInfoHandler } from "../services/kmcProjects.js";
+
+// 'legacy_imported' = project copied from the old 103 server, already handled there; never send it to KMC again.
+const KMC_DONE_STATUSES = ["synced", "legacy_imported"];
 
 const router = express.Router();
 
@@ -83,6 +87,8 @@ router.post("/api/kmc/submit-project-patches", verifyToken, async (req, res) => 
   }
 
   const cfg = chainageDbConfig[city];
+  // KMC is the Kanpur Municipal Corporation's system: only Kanpur data may be sent to it.
+  if (city !== "kanpur" || !cfg) return res.status(400).json({ error: "KMC submission is not enabled for this city" });
   // A multi-road patch contributes one `patches[]` entry per road it spans,
   // all sharing the same patch_id (see /api/grouped-patches-by-selection) —
   // dedupe here so downstream queries/checks operate on distinct patch ids.
@@ -112,7 +118,7 @@ router.post("/api/kmc/submit-project-patches", verifyToken, async (req, res) => 
       let allRowsSynced = statusRes.rows.length > 0;
       for (const row of statusRes.rows) {
         rowCountByPatch.set(row.patch_id, (rowCountByPatch.get(row.patch_id) || 0) + 1);
-        if (row.kmc_sync_status !== "synced") allRowsSynced = false;
+        if (!KMC_DONE_STATUSES.includes(row.kmc_sync_status)) allRowsSynced = false;
       }
       const everyPatchHasRows = patchIds.every((id) => rowCountByPatch.has(id));
       if (allRowsSynced && everyPatchHasRows) {
@@ -230,6 +236,8 @@ router.post("/api/kmc/submit-project-patches", verifyToken, async (req, res) => 
 // resending still goes through the normal submit endpoint above (which
 // re-captures a fresh screenshot client-side) — this endpoint is for
 // inspection, not resubmission.
+router.get("/api/kmc/project-info/:projectId", verifyToken, (req, res) => projectInfoHandler(req, res));
+
 router.get("/api/kmc/pending-submissions", verifyToken, verifyRole("admin"), async (req, res) => {
   const city = authorizeCityAccess(req, res, req.query?.city);
   if (!city) return;
@@ -244,11 +252,12 @@ router.get("/api/kmc/pending-submissions", verifyToken, verifyRole("admin"), asy
          array_agg(pt.segment_id ORDER BY CAST(split_part(pt.segment_id, 'S', 2) AS NUMERIC)) AS segments
        FROM ${cfg.schema}.project_table pr
        JOIN ${cfg.schema}.patch_table pt ON pt.patch_id = pr.patch_id AND pt.road_id = pr.road_id
-       WHERE pr.kmc_sync_status != 'synced'
+       WHERE pr.kmc_sync_status <> ALL($1::text[])
        GROUP BY pr.project_id, pr.user_id, pr.patch_id, pr.road_id,
                 pr.kmc_sync_status, pr.kmc_attempts, pr.kmc_synced_at, pr.kmc_response, pr.created_at
        ORDER BY pr.created_at DESC
-       LIMIT 200`
+       LIMIT 200`,
+      [KMC_DONE_STATUSES]
     );
     res.json({ city, count: rows.length, submissions: rows });
   } catch (err) {

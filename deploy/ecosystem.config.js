@@ -30,6 +30,8 @@ module.exports = {
       autorestart: true,
       watch: false,
       max_memory_restart: "1G",
+      // Above the 8 s forced-exit in server/src/server.js, so a restart lets running requests finish.
+      kill_timeout: 10000,
       env: {
         NODE_ENV: "production",
         PORT: 8060,
