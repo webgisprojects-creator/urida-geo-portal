@@ -11,8 +11,8 @@ export const chainageCityConfig = {
 
     agra: {
         workspace: "Road_Network",
-        roadLayer: "Road_Network:agra_seg1",
-        chainageLayer: "Road_Network:agra_points",
+        roadLayer: "Road_Network:Agra_Chainage_Segments",
+        chainageLayer: "Road_Network:Agra_Chainage_Points",
         chainageStyle: "Kanpur_Chainage",
         roadIdField: "road_id",
         chainageField: "distance",
@@ -20,9 +20,9 @@ export const chainageCityConfig = {
     },
 
     ghaziabad: {
-        workspace: "Chainage",
-        roadLayer: "Chainage:Ghaziabad_Chainage_Segment",
-        chainageLayer: "Chainage:Ghaziabad_Chainage_Points",
+        workspace: "Road_Network",
+        roadLayer: "Road_Network:Ghaziabad_Chainage_Segments",
+        chainageLayer: "Road_Network:Ghaziabad_Chainage_Points",
         chainageStyle: "Kanpur_Chainage",
         roadIdField: "road_id",
         chainageField: "distance",
