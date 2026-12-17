@@ -22,12 +22,13 @@ describe("running timer", () => {
   let stop;
   let warning;
   let signOut;
+  let fetchMock;
 
   beforeEach(() => {
     jest.useFakeTimers();
     jest.setSystemTime(0);
     window.localStorage.clear();
-    global.fetch = jest.fn(() => Promise.resolve({ status: 200, headers: { get: () => null } }));
+    fetchMock = global.fetch = jest.fn(() => Promise.resolve({ status: 200, headers: { get: () => null } }));
     signOut = jest.fn();
   });
   afterEach(() => {
@@ -65,10 +66,10 @@ describe("running timer", () => {
   test("activity during the warning clears it, restarts the timer and tells the server", () => {
     start();
     jest.advanceTimersByTime(14 * MIN);
-    global.fetch.mockClear();
+    fetchMock.mockClear();
     window.dispatchEvent(new Event("mousemove"));
     expect(warning).toBeNull();
-    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     jest.advanceTimersByTime(12 * MIN);
     expect(signOut).not.toHaveBeenCalled();
   });
@@ -96,10 +97,51 @@ describe("running timer", () => {
   test("a movement soon after a ping is reported when the minute ends", () => {
     start();
     jest.advanceTimersByTime(10 * 1000);
-    global.fetch.mockClear();
+    fetchMock.mockClear();
     window.dispatchEvent(new Event("mousemove"));
-    expect(global.fetch).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
     jest.advanceTimersByTime(50 * 1000);
-    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("a 401 from our own /api asks the server at once, but not more often than every 5 s", async () => {
+    start();
+    jest.advanceTimersByTime(6000);
+    fetchMock.mockClear();
+    fetchMock.mockResolvedValue({ status: 401, headers: { get: () => null }, json: () => Promise.resolve({ reason: "session_limit_evicted" }) });
+    await window.fetch("/api/maps/layers");
+    await window.fetch("/api/maps/layers");
+    await Promise.resolve();
+    expect(fetchMock.mock.calls.filter(([u]) => u === "/api/auth/profile")).toHaveLength(1);
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+    expect(signOut).toHaveBeenCalledWith("session_limit_evicted");
+  });
+
+  test("a 401 from the auth call itself or from another site does not trigger a check", async () => {
+    start();
+    jest.advanceTimersByTime(6000);
+    fetchMock.mockClear();
+    fetchMock.mockResolvedValue({ status: 401, headers: { get: () => null } });
+    await window.fetch("/api/auth/login");
+    await window.fetch("https://example.com/api/x");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  test("a failed /api image asks the server (at most every 30 s); a network error alone signs nobody out; fetch is restored", async () => {
+    const original = window.fetch;
+    start();
+    jest.advanceTimersByTime(31000);
+    fetchMock.mockClear();
+    fetchMock.mockRejectedValue(new TypeError("offline"));
+    const img = document.createElement("img");
+    document.body.appendChild(img);
+    img.src = "/api/tiles/1/2/3.png";
+    img.dispatchEvent(new Event("error"));
+    await Promise.resolve(); await Promise.resolve();
+    expect(fetchMock).toHaveBeenCalledWith("/api/auth/profile", expect.anything());
+    expect(signOut).not.toHaveBeenCalled();
+    img.remove();
+    stop();
+    expect(window.fetch).toBe(original);
   });
 });

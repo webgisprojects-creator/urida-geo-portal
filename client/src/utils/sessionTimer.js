@@ -121,6 +121,35 @@ export function startSessionTimer({ idleMs, endsAt = null, onWarning, onSignOut 
     if (document.visibilityState === "visible") check();
   };
 
+  // A 401 from any of our own /api calls: ask the server now instead of at the next ping.
+  // Only a real 401/403 answer to the ping signs out; network errors are ignored, so a flaky network never signs anyone out.
+  // A failed image is often just a missing tile, so those checks are spaced further apart.
+  const sessionCheck = (e) => {
+    if (!over && Date.now() - lastPingAt > (e?.detail?.gap ?? 5000)) ping();
+  };
+  const ownApi = (src, skipAuth) => {
+    try {
+      const u = new URL(src, window.location.href);
+      return u.origin === window.location.origin && u.pathname.startsWith("/api/") && !(skipAuth && u.pathname.startsWith("/api/auth/"));
+    } catch {
+      return false;
+    }
+  };
+  const realFetch = window.fetch;
+  const wrappedFetch = (input, init) =>
+    realFetch(input, init).then((res) => {
+      if (res.status === 401 && ownApi(input?.url || String(input), true)) window.dispatchEvent(new Event("urida:session-check"));
+      return res;
+    });
+  window.fetch = wrappedFetch;
+  const onImgError = (e) => {
+    if (e.target?.tagName === "IMG" && ownApi(e.target.src, false)) {
+      window.dispatchEvent(new CustomEvent("urida:session-check", { detail: { gap: 30000 } }));
+    }
+  };
+  window.addEventListener("urida:session-check", sessionCheck);
+  window.addEventListener("error", onImgError, true); // image load errors do not bubble
+
   ping();
   const ticker = setInterval(check, 1000);
   // capture: also hears scrolling inside panels, which does not bubble
@@ -133,5 +162,8 @@ export function startSessionTimer({ idleMs, endsAt = null, onWarning, onSignOut 
     clearTimeout(trailingPing);
     EVENTS.forEach((name) => window.removeEventListener(name, onActivity, { capture: true }));
     document.removeEventListener("visibilitychange", onVisible);
+    window.removeEventListener("urida:session-check", sessionCheck);
+    window.removeEventListener("error", onImgError, true);
+    if (window.fetch === wrappedFetch) window.fetch = realFetch;
   };
 }
