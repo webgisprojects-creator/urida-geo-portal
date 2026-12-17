@@ -1,0 +1,17 @@
+{
+  "backup_config": "/opt/db-backup/backup.json",
+  "state_file": "/var/lib/db-backup/health.json",
+  "sync_database": "nv_allnndb",
+  "sync_port": 5432,
+  "max_backup_age_hours": 27,
+  "max_restore_age_days": 8,
+  "max_sync_silence_minutes": 60,
+  "repeat_hours": 24,
+  "units_not_failed": ["urida-db-backup.service", "urida-restore-test.service", "mv-sync.service"],
+  "units_active": ["urida-db-backup.timer", "urida-restore-test.timer", "mv-sync.timer", "mv-geoserver-tunnel.service"],
+  "disk_min_free_gb": { "/var/lib/postgresql": 100, "/var/backups/urida-db": 100 },
+  "notify": {
+    "webhook_url_file": "",
+    "smtp": null
+  }
+}

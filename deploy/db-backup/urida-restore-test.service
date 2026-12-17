@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly proof that the newest database backup can be restored
+After=postgresql.service
+
+[Service]
+Type=oneshot
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 /opt/db-backup/restore_test.py /opt/db-backup/backup.json
+TimeoutStartSec=8h
+Nice=15
