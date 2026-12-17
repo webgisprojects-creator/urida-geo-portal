@@ -3,7 +3,7 @@ import React, { useState, useEffect, useRef, useMemo } from "react";
 import "../assets/styles/Dashboard.css";
 import QueryPanel from "./QueryPanel";
 import { useLocation, useNavigate } from "react-router-dom";
-import { isChainageAvailable, chainageUnavailableMessage } from "../utils/chainageAvailability";
+import { fetchChainageStatus, chainageUnavailableMessage } from "../utils/chainageAvailability";
 import { isStreetViewAvailable, streetViewUnavailableMessage } from "../utils/streetViewAvailability";
 import { DSS_MODULE_ORDER, resolveDssModule, DSS_STATUS } from "../assets/configs/dssLayerConfig";
 import dssStreetLightImage from "../assets/images/Street_light.JPG";
@@ -1092,17 +1092,15 @@ const MapToolbar = ({
             <button
               className={`map-btn wide-btn${chainageActive ? " active" : ""}${!chainageActive && chainageDisabled ? " map-btn--disabled-look" : ""
                 }`}
-              onClick={() => {
-                if (!isChainageAvailable(city)) {
-                  if (mapRef?.current?.showFeatureNotice) {
-                    mapRef.current.showFeatureNotice({
-                      feature: "Chainage",
-                      message: chainageUnavailableMessage(city),
-                      dedupeKey: `${city}|chainage-unavailable`,
-                    });
-                  } else {
-                    window.alert(chainageUnavailableMessage(city));
-                  }
+              onClick={async () => {
+                // Exiting never needs the check; entering asks the server (static fallback on failure).
+                const st = chainageActive ? null : await fetchChainageStatus(city);
+                if (st && !st.available) {
+                  mapRef?.current?.showFeatureNotice?.({
+                    feature: "Chainage",
+                    message: chainageUnavailableMessage(city, st.reason),
+                    dedupeKey: `${city}|chainage-unavailable|${Math.floor(Date.now() / 4000)}`,
+                  });
                   return;
                 }
                 openExclusive(chainageActive, () => {

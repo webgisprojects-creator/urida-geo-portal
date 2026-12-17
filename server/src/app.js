@@ -19,6 +19,10 @@ import chainageRoutes from "./routes/chainage.js";//chainage
 import kmcRoutes from "./routes/kmc.js";
 import tileRoutes, { startTileCacheEvictionSchedule } from "./routes/tiles.js";
 import telemetryRoutes from "./routes/telemetry.js";
+import layerCatalogRoutes from "./routes/layerCatalog.js";
+import { layerCatalog } from "./services/layerCatalog.js";
+import { ruleCounts } from "./services/ruleCounts.js";
+import { citySchemaMap } from "./config/cityConfig.js";
 import wfsCacheRoutes, { startWfsCacheEvictionSchedule } from "./routes/wfsCache.js";
 import { startCacheWarmer } from "./services/cacheWarmer.js";
 import { startMetricsSampler, getCurrentMetrics } from "./services/metricsSampler.js";
@@ -189,6 +193,7 @@ app.use(kmcRoutes);
 app.use(tileRoutes);
 app.use(wfsCacheRoutes);
 app.use(telemetryRoutes);
+app.use(layerCatalogRoutes);
 app.use('/api', cityRoutes);
 
 // Live "what's happening right now" snapshot (event-loop lag, memory,
@@ -248,6 +253,16 @@ if (isSingletonWorker) {
   // that accumulated while the server was down
   runActiveTokensExpiryCheck().catch(err => console.error('Initial expiry check failed:', err));
   startCacheWarmer();
+  // Keep whole-layer legend counts warm (10 min cache, refreshed every 9); never blocks or fails start-up.
+  const prewarmRuleCounts = async () => {
+    try {
+      const all = [];
+      for (const city of Object.keys(citySchemaMap)) all.push(...(await layerCatalog.getCatalog(city)).layers);
+      await ruleCounts.prewarm(all);
+    } catch { /* best effort */ }
+  };
+  layerCatalog.warm().catch(() => {}).then(prewarmRuleCounts);
+  setInterval(prewarmRuleCounts, 9 * 60 * 1000).unref();
 }
 startMetricsSampler();
 // Per-worker, NOT gated by isSingletonWorker: hit_count/last_accessed_at
@@ -266,11 +281,20 @@ app.get('/robots.txt', (req, res) => {
   res.status(404).type('text/plain').send('Not found');
 });
 
+// The old KMC server's link path, in case only the address in a link is changed.
+app.get('/login/Login2.html', (req, res) => {
+  const at = req.originalUrl.indexOf('?');
+  res.redirect(302, `/chainage${at < 0 ? '' : req.originalUrl.slice(at)}`);
+});
+
 if (hasClientBuild) {
   app.use(express.static(clientBuildPath));
   ['/home', '/dashboard', '/dss', '/admin'].forEach((routePath) => {
     app.get(routePath, tryVerifyToken, (req, res) => {
-      if (!req.user) return res.redirect('/');
+      if (!req.user) {
+        // A field-task link must survive the sign-in.
+        return res.redirect(req.query.mode === 'CHAINAGE' ? `/?redirect=${encodeURIComponent(req.originalUrl)}` : '/');
+      }
       return res.sendFile(clientIndexPath);
     });
   });

@@ -449,7 +449,7 @@ export const cityConfig = {
     },
 
     LCLUClassifications: {
-      Jhansi_LCLU_ULU: "Amenities:Jhansi_LCLU_ULU",
+      Jhansi_LCLU_ULU: "Amenities:Jhansi_ULU_AMRUT",
     },
   },
 
@@ -517,13 +517,13 @@ export const cityConfig = {
     },
 
     LCLUClassifications: {
-      Kanpur_LCLU_Bridge_Culvert: "Amenities:Kanpur_LCLU_Bridge_Culvert",
-      Kanpur_LCLU_Bus_Stop_Point: "Amenities:Kanpur_LCLU_Bus_Stop_Point",
+      Kanpur_LCLU_Bridge_Culvert: "Amenities:Kanpur_Bridge_Culvert_AMRUT",
+      Kanpur_LCLU_Bus_Stop_Point: "Amenities:Kanpur_Bus_Stop_Point_AMRUT",
       Kanpur_LCLU_Communication_Point:
-        "Amenities:Kanpur_LCLU_Communication_Point",
-      Kanpur_LCLU_Community_Toilet: "Amenities:Kanpur_LCLU_Community_Toilet",
-      Kanpur_LCLU_Fire_Station: "Amenities:Kanpur_LCLU_Fire_Station",
-      Kanpur_LCLU_ULU: "Amenities:Kanpur_LCLU_ULU",
+        "Amenities:Kanpur_Communication_Tower_AMRUT",
+      Kanpur_LCLU_Community_Toilet: "Amenities:Kanpur_Community_Toilet_AMRUT",
+      Kanpur_LCLU_Fire_Station: "Amenities:Kanpur_Fire_Station_AMRUT",
+      Kanpur_LCLU_ULU: "Amenities:Kanpur_ULU_AMRUT",
     },
   },
 

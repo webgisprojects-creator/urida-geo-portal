@@ -3,6 +3,9 @@ import express from "express";
 import { pool as pool1 } from "../config/db.js";
 import { verifyToken } from "../middleware/authMiddleware.js";
 import { authorizeCityAccess } from "../utils/cityAccess.js";
+import { citySchemaMap } from "../config/cityConfig.js";
+import { createChainageReadiness } from "../services/chainageReadiness.js";
+import { findPatchWithSameRange } from "../utils/patchRange.js";
 
 const router = express.Router();
 
@@ -103,16 +106,54 @@ export const chainageDbConfig = {
         segmentIdColumn: "segment_id",
     },
 };
+// Cities with no entry above are auto-discovered: chainage switches on by itself
+// once the DB tables and GeoServer layers exist (see services/chainageReadiness.js).
+const lastLogged = new Map();
+export const chainageReadiness = createChainageReadiness({
+    pool: pool1,
+    baseUrl: process.env.GEOSERVER_PROXY_TARGET || "http://localhost:8080/geoserver",
+    staticConfig: chainageDbConfig,
+    onError: (city, err) => {
+        const t = Date.now();
+        if (t - (lastLogged.get(city) || 0) < 60000) return;
+        lastLogged.set(city, t);
+        console.error(`chainage readiness check failed for ${city}:`, err?.message || err);
+    },
+});
+
+export const resolveChainageCfg = async (city) => (await chainageReadiness.resolveChainageCfg(city)).cfg || null;
+
+// Returns the cfg, or sends the response (400 unknown city / 503 not ready) and returns null.
+// `need` lists optional features the city must have (patch/project tables that are really usable). Kanpur is never
+// gated, and a static city is only gated when its check succeeded and measured the feature as missing.
+async function loadCfg(res, city, feature, invalidMsg, need = []) {
+    const r = await chainageReadiness.resolveChainageCfg(city, need.length > 0);
+    if (r.unknown) {
+        res.status(400).json({ error: invalidMsg });
+        return null;
+    }
+    if (!r.cfg || (r.features && need.some((k) => !r.features[k]))) {
+        sendFeatureUnavailable(res, city, feature);
+        return null;
+    }
+    return r.cfg;
+}
+
+router.get("/api/chainage-status/:city", verifyToken, async (req, res) => {
+    const city = authorizeCityAccess(req, res, req.params.city);
+    if (!city) return;
+    if (!Object.hasOwn(citySchemaMap, city)) return res.status(400).json({ error: "Invalid city" });
+    res.set("Cache-Control", "no-store");
+    res.json(chainageReadiness.publicStatus(await chainageReadiness.getStatus(city)));
+});
+
 router.get("/api/chainage/:city/:roadId", verifyToken, async (req, res) => {
     const city = authorizeCityAccess(req, res, req.params.city);
     if (!city) return;
     const roadId = String(req.params.roadId || "").trim();
 
-    const cfg = chainageDbConfig[city];
-
-    if (!cfg) {
-        return res.status(400).json({ error: "Unsupported city" });
-    }
+    const cfg = await loadCfg(res, city, "Chainage", "Unsupported city");
+    if (!cfg) return;
 
     if (!roadId) {
         return res.status(400).json({ error: "roadId is required" });
@@ -231,9 +272,8 @@ router.get("/api/patch-preview/:city/:roadId", verifyToken, async (req, res) => 
     const cityKey = authorizeCityAccess(req, res, req.params.city);
     if (!cityKey) return;
     const roadId = String(req.params.roadId || "").trim();
-    const cfg = chainageDbConfig[cityKey];
-
-    if (!cfg) return res.status(400).json({ error: "Invalid city" });
+    const cfg = await loadCfg(res, cityKey, "Chainage patch preview", "Invalid city");
+    if (!cfg) return;
     if (!roadId) return res.status(400).json({ error: "roadId is required" });
 
     const start = Number(req.query.start);
@@ -281,14 +321,28 @@ router.get("/api/patch-preview/:city/:roadId", verifyToken, async (req, res) => 
     }
 });
 
+// Projects (and officers) a patch was already submitted under, so a duplicate
+// range tells the officer where the existing patch came from.
+async function findPatchProjects(db, schema, roadId, patchId) {
+    try {
+        const r = await db.query(
+            `SELECT DISTINCT project_id, user_id FROM ${schema}.project_table
+             WHERE road_id = $1 AND patch_id = $2 ORDER BY project_id`,
+            [roadId, patchId]
+        );
+        return r.rows;
+    } catch {
+        return [];
+    }
+}
+
 router.post("/api/create-patch", verifyToken, async (req, res) => {
     const { city, road_id, startPoint, endPoint } = req.body;
 
     const cityKey = authorizeCityAccess(req, res, city);
     if (!cityKey) return;
-    const cfg = chainageDbConfig[cityKey];
-
-    if (!cfg) return res.status(400).json({ error: "Invalid city" });
+    const cfg = await loadCfg(res, cityKey, "Chainage patch creation", "Invalid city", ["patches"]);
+    if (!cfg) return;
 
     const start = Number(startPoint);
     const end = Number(endPoint);
@@ -319,15 +373,35 @@ router.post("/api/create-patch", verifyToken, async (req, res) => {
 );
 
 if (existingPatchRes.rows.length > 0) {
+    const projects = await findPatchProjects(client, cfg.schema, road_id, patchId);
     await client.query("ROLLBACK");
 
     return res.status(409).json({
         success: false,
         alreadyExists: true,
         patch_id: patchId,
+        projects,
         message: "Patch already exists. Please select it from the checkbox list."
     });
 }
+
+        // Same road and same numeric range under another id style (e.g. P0.0T130.0 vs P0T130).
+        const roadPatchesRes = await client.query(
+            `SELECT DISTINCT patch_id FROM ${cfg.schema}.patch_table WHERE road_id = $1`,
+            [road_id]
+        );
+        const samePatchId = findPatchWithSameRange(roadPatchesRes.rows.map((r) => r.patch_id), start, end);
+        if (samePatchId) {
+            const projects = await findPatchProjects(client, cfg.schema, road_id, samePatchId);
+            await client.query("ROLLBACK");
+            return res.status(409).json({
+                success: false,
+                alreadyExists: true,
+                patch_id: samePatchId,
+                projects,
+                message: "Patch already exists. Please select it from the checkbox list."
+            });
+        }
 
         const segQuery = `
       SELECT *
@@ -398,14 +472,23 @@ router.get("/api/patches/:city/:roadId", verifyToken, async (req, res) => {
     if (!city) return;
     const roadId = String(req.params.roadId || "").trim();
 
-    const cfg = chainageDbConfig[city];
-    if (!cfg) return res.status(400).json({ error: "Invalid city" });
+    const cfg = await loadCfg(res, city, "Chainage patches", "Invalid city");
+    if (!cfg) return;
 
     try {
+        // projects: every (project_id, user_id) this patch was submitted under; [] = created, never submitted.
         const query = `
-        SELECT patch_id, segment_id, ST_AsGeoJSON(geom) AS geom
-        FROM ${cfg.schema}.patch_table
-        WHERE road_id = $1
+        SELECT p.patch_id, p.segment_id, ST_AsGeoJSON(p.geom) AS geom,
+               COALESCE(pr.projects, '[]'::jsonb) AS projects
+        FROM ${cfg.schema}.patch_table p
+        LEFT JOIN (
+            SELECT patch_id,
+                   jsonb_agg(DISTINCT jsonb_build_object('project_id', project_id, 'user_id', user_id)) AS projects
+            FROM ${cfg.schema}.project_table
+            WHERE road_id = $1
+            GROUP BY patch_id
+        ) pr ON pr.patch_id = p.patch_id
+        WHERE p.road_id = $1
     `;
 
         const result = await pool1.query(query, [roadId]);
@@ -429,8 +512,8 @@ router.post("/api/patch-segments", verifyToken, async (req, res) => {
 
     const cityKey = authorizeCityAccess(req, res, city);
     if (!cityKey) return;
-    const cfg = chainageDbConfig[cityKey];
-    if (!cfg) return res.status(400).json({ error: "Invalid city" });
+    const cfg = await loadCfg(res, cityKey, "Chainage patch segments", "Invalid city");
+    if (!cfg) return;
 
     if (!patchIds || patchIds.length === 0) {
         return res.status(400).json({ error: "No patchIds provided" });
@@ -488,8 +571,8 @@ router.get("/api/chainage-search/:city", verifyToken, async (req, res) => {
     if (!city) return;
     const q = req.query.q || "";
 
-    const cfg = chainageDbConfig[city];
-    if (!cfg) return res.status(400).json({ error: "Invalid city" });
+    const cfg = await loadCfg(res, city, "Chainage search", "Invalid city");
+    if (!cfg) return;
 
     try {
         const query = `
@@ -529,43 +612,58 @@ router.post("/api/map-project-patches", verifyToken, async (req, res) => {
 
     const cityKey = authorizeCityAccess(req, res, city);
     if (!cityKey) return;
-    const cfg = chainageDbConfig[cityKey];
-
-    if (!cfg) {
-        return res.status(400).json({ error: "Invalid city" });
-    }
+    const cfg = await loadCfg(res, cityKey, "Project patch mapping", "Invalid city", ["patches","projects"]);
+    if (!cfg) return;
 
     if (!project_id || !user_id || !patchIds || patchIds.length === 0) {
         return res.status(400).json({ error: "Missing required fields" });
     }
 
     try {
-        // ON CONFLICT targets project_table_natural_key (project_id, user_id,
-        // road_id, patch_id) — a retried submit becomes a no-op instead of a
-        // duplicate audit row. This does NOT block the same patch being
-        // linked to a different project_id/user_id; only an exact repeat of
-        // all four keys is skipped.
+        // One statement: a patch already mapped to this project by a different user is
+        // reported in `skipped` and not inserted again. An exact repeat by the same user
+        // still hits ON CONFLICT (project_id, user_id, road_id, patch_id) and is a no-op.
+        // Mapping the same patch to another project is unchanged. Two different users
+        // mapping at the very same instant could still both insert (no unique key covers it).
         const query = `
-            INSERT INTO ${cfg.schema}.project_table
-                (project_id, user_id, road_id, patch_id, created_at)
-            SELECT
-                $1,
-                $2,
-                p.road_id,
-                p.patch_id,
-                NOW()
-            FROM ${cfg.schema}.patch_table p
-            WHERE p.patch_id = ANY($3)
-            GROUP BY p.road_id, p.patch_id
-            ON CONFLICT (project_id, user_id, road_id, patch_id) DO NOTHING
+            WITH wanted AS (
+                SELECT p.road_id, p.patch_id
+                FROM ${cfg.schema}.patch_table p
+                WHERE p.patch_id = ANY($3)
+                GROUP BY p.road_id, p.patch_id
+            ),
+            taken AS (
+                SELECT DISTINCT ON (w.road_id, w.patch_id)
+                       w.road_id, w.patch_id, pt.user_id AS mapped_by
+                FROM wanted w
+                JOIN ${cfg.schema}.project_table pt
+                  ON pt.project_id = $1::int AND pt.road_id = w.road_id AND pt.patch_id = w.patch_id
+                 AND pt.user_id <> $2::text
+                ORDER BY w.road_id, w.patch_id, pt.created_at
+            ),
+            ins AS (
+                INSERT INTO ${cfg.schema}.project_table
+                    (project_id, user_id, road_id, patch_id, created_at)
+                SELECT $1::int, $2::text, w.road_id, w.patch_id, NOW()
+                FROM wanted w
+                WHERE NOT EXISTS (SELECT 1 FROM taken t WHERE t.road_id = w.road_id AND t.patch_id = w.patch_id)
+                ON CONFLICT (project_id, user_id, road_id, patch_id) DO NOTHING
+            )
+            SELECT road_id, patch_id, mapped_by FROM taken
         `;
 
-        await pool1.query(query, [
+        const result = await pool1.query(query, [
             Number(project_id),
             String(user_id),
             patchIds
         ]);
 
+        if (result.rows.length > 0) {
+            return res.json({
+                success: true,
+                skipped: result.rows.map((r) => ({ patch_id: r.patch_id, road_id: r.road_id, mapped_by: r.mapped_by })),
+            });
+        }
         res.json({ success: true });
 
     } catch (err) {
@@ -582,11 +680,8 @@ router.post("/api/grouped-patches-by-selection", verifyToken, async (req, res) =
 
     const cityKey = authorizeCityAccess(req, res, city);
     if (!cityKey) return;
-    const cfg = chainageDbConfig[cityKey];
-
-    if (!cfg) {
-        return res.status(400).json({ error: "Invalid city" });
-    }
+    const cfg = await loadCfg(res, cityKey, "Grouped patches", "Invalid city", ["patches","projects"]);
+    if (!cfg) return;
 
     if (!project_id || !patchIds || patchIds.length === 0) {
         return res.status(400).json({ error: "Missing project_id or patchIds" });
