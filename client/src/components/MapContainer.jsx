@@ -10687,8 +10687,8 @@ const MapContainer = forwardRef(({
                           checked={selectedPatches.includes(patch.key)}
                           onChange={() => handlePatchToggle(patch.key)}
                         />
-                        <span>
-                          {patch.patch_id}
+                        <span className="patch-info">
+                          <span className="patch-id">{patch.patch_id}</span>
                           <PatchProjects projects={patch.projects} myProjectId={isFieldTaskMode ? new URLSearchParams(location.search).get("project_id") : null} />
                         </span>
                       </label>

@@ -3816,7 +3816,7 @@ right-btn {
 .patch-list-panel {
   margin-top: 5px;
   overflow: auto;
-  max-height: 75px;
+  max-height: 260px;
   padding: 10px;
   border-radius: 8px;
   background: rgba(15, 23, 42, 0.9);
@@ -3832,7 +3832,7 @@ right-btn {
 }
 
 .patch-list-body {
-  max-height: 120px;
+  max-height: 220px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -3842,12 +3842,32 @@ right-btn {
 /* checkbox row */
 .patch-checkbox {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
   color: #e5e7eb;
   cursor: pointer;
 }
+
+.patch-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.patch-id { font-weight: 600; word-break: break-all; }
+.patch-project {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 8px;
+  border-left: 3px solid #475569;
+  background: rgba(148, 163, 184, 0.1);
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.patch-project-mine { border-left-color: #22c55e; background: rgba(34, 197, 94, 0.14); }
+.patch-project-none { color: #cbd5e1; font-style: italic; }
+.patch-project-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.patch-mine { font-style: normal; color: #86efac; font-weight: 600; }
+.patch-stage { padding: 0 6px; border-radius: 999px; background: rgba(59, 130, 246, 0.3); color: #bfdbfe; font-size: 11px; }
+.patch-desc { color: #e2e8f0; }
 
 /* checkbox styling */
 .patch-checkbox input {
@@ -4711,13 +4731,13 @@ right-btn {
   }
 
   .patch-list-panel {
-    max-height: 78px;
+    max-height: 170px;
     padding: 6px;
-    overflow: hidden;
+    overflow: auto;
   }
 
   .patch-list-body {
-    max-height: 40px;
+    max-height: 140px;
     overflow-y: auto;
   }
 

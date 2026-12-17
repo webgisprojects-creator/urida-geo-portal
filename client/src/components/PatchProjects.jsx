@@ -31,15 +31,16 @@ function ProjectLine({ project, mine }) {
     };
   }, [project.project_id]);
 
-  const parts = [projectLabel(project.project_id)];
-  if (mine) parts.push("Your project ✓");
-  if (info?.stage) parts.push(info.stage);
-  if (info?.description) parts.push(info.description);
   const hover = [info?.file_no, info?.fy, info?.state, `KMC user ${project.user_id}`].filter(Boolean).join(" · ");
   return (
-    <small style={{ display: "block", opacity: mine ? 1 : 0.75, fontWeight: mine ? 600 : 400 }} title={hover}>
-      {parts.join(" · ")}
-    </small>
+    <span className={`patch-project${mine ? " patch-project-mine" : ""}`} title={hover}>
+      <span className="patch-project-head">
+        <b>{projectLabel(project.project_id)}</b>
+        {mine && <em className="patch-mine">Your project ✓</em>}
+        {info?.stage && <span className="patch-stage">{info.stage}</span>}
+      </span>
+      {info?.description && <span className="patch-desc">{info.description}</span>}
+    </span>
   );
 }
 
@@ -47,7 +48,7 @@ function ProjectLine({ project, mine }) {
 // myProjectId: the project in the KMC link (field-task mode only); its patches get "Your project ✓".
 export default function PatchProjects({ projects, myProjectId }) {
   if (!projects?.length) {
-    return <small style={{ display: "block", opacity: 0.75 }}>Not submitted to any project</small>;
+    return <span className="patch-project patch-project-none">Not submitted to any project</span>;
   }
   return projects.map((p) => (
     <ProjectLine
