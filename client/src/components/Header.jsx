@@ -45,6 +45,13 @@ const cityLogos = {
   varanasi: varanasiLogo,
 };
 
+const activateOnKey = (e) => {
+  if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    e.currentTarget.click();
+  }
+};
+
 const Header = ({
   city,
   onMenuClick,
@@ -113,6 +120,10 @@ const Header = ({
         {!hideBack && (
         <div
           className="back-button"
+          role="button"
+          tabIndex={0}
+          aria-label="Back"
+          onKeyDown={activateOnKey}
           onClick={() => navigate(backTarget || "/home")}
           title="Back"
           style={{
@@ -129,7 +140,15 @@ const Header = ({
         )}
 
         {!hideHamburger && (
-        <div className="menu-toggle" onClick={toggleSidebar}>
+        <div
+          className="menu-toggle"
+          role="button"
+          tabIndex={0}
+          aria-label="Toggle menu"
+          aria-expanded={!!isSidebarOpen}
+          onKeyDown={activateOnKey}
+          onClick={toggleSidebar}
+        >
           <div className={`bar ${isSidebarOpen ? "open" : ""}`}></div>
         </div>
         )}
@@ -149,6 +168,12 @@ const Header = ({
         {!hideDownload && (
         <i
           className="fa-solid fa-download"
+          role="button"
+          tabIndex={0}
+          aria-label="Download options"
+          aria-haspopup="menu"
+          aria-expanded={isDownloadMenuOpen}
+          onKeyDown={activateOnKey}
           onClick={() => setIsDownloadMenuOpen(!isDownloadMenuOpen)}
           title="Download Options"
           style={{
@@ -173,16 +198,21 @@ const Header = ({
             boxShadow: '0 2px 10px rgba(0,0,0,0.2)',
             color: 'black'
           }}>
-            <div onClick={() => { onDownloadAction('print'); setIsDownloadMenuOpen(false); }} style={{ padding: '10px 15px', cursor: 'pointer', borderBottom: '1px solid #eee', fontSize: '14px' }}>Print Map</div>
-            <div onClick={() => { onDownloadAction('excel'); setIsDownloadMenuOpen(false); }} style={{ padding: '10px 15px', cursor: 'pointer', borderBottom: '1px solid #eee', fontSize: '14px' }}>Excel Format Table</div>
-            <div onClick={() => { onDownloadAction('pdf'); setIsDownloadMenuOpen(false); }} style={{ padding: '10px 15px', cursor: 'pointer', borderBottom: '1px solid #eee', fontSize: '14px' }}>PDF Format Table</div>
-            <div onClick={() => { onDownloadAction('kml'); setIsDownloadMenuOpen(false); }} style={{ padding: '10px 15px', cursor: 'pointer', fontSize: '14px' }}>KML Format Table</div>
+            <div role="menuitem" tabIndex={0} onKeyDown={activateOnKey} onClick={() => { onDownloadAction('print'); setIsDownloadMenuOpen(false); }} style={{ padding: '10px 15px', cursor: 'pointer', borderBottom: '1px solid #eee', fontSize: '14px' }}>Print Map</div>
+            <div role="menuitem" tabIndex={0} onKeyDown={activateOnKey} onClick={() => { onDownloadAction('excel'); setIsDownloadMenuOpen(false); }} style={{ padding: '10px 15px', cursor: 'pointer', borderBottom: '1px solid #eee', fontSize: '14px' }}>Excel Format Table</div>
+            <div role="menuitem" tabIndex={0} onKeyDown={activateOnKey} onClick={() => { onDownloadAction('pdf'); setIsDownloadMenuOpen(false); }} style={{ padding: '10px 15px', cursor: 'pointer', borderBottom: '1px solid #eee', fontSize: '14px' }}>PDF Format Table</div>
+            <div role="menuitem" tabIndex={0} onKeyDown={activateOnKey} onClick={() => { onDownloadAction('kml'); setIsDownloadMenuOpen(false); }} style={{ padding: '10px 15px', cursor: 'pointer', fontSize: '14px' }}>KML Format Table</div>
           </div>
         )}
 
         <div style={{ position: 'relative', zIndex: 10050 }}>
           <i
             className="fa-solid fa-user-circle"
+            role="button"
+            tabIndex={0}
+            aria-label="Account menu"
+            aria-haspopup="menu"
+            onKeyDown={activateOnKey}
             title={loggedInUser}
             style={{ cursor: 'pointer', color: 'black', fontSize: '20px' }}
             onClick={() => {
@@ -249,6 +279,9 @@ const Header = ({
               </div>
             )}
             <div
+              role="menuitem"
+              tabIndex={0}
+              onKeyDown={activateOnKey}
               onClick={() => {
                 fetch("/api/auth/logout", { method: "POST", credentials: "include" }).catch(() => { });
                 localStorage.removeItem("authUser");

@@ -596,6 +596,20 @@ export default function AdminPanel() {
     }
   };
 
+  // Escape closes whichever dialog is open.
+  useEffect(() => {
+    if (!(createModalOpen || roleModalOpen || resetModalOpen || tempPasswordModalOpen)) return undefined;
+    const onKey = (e) => {
+      if (e.key !== "Escape") return;
+      setCreateModalOpen(false);
+      setRoleModalOpen(false);
+      setResetModalOpen(false);
+      setTempPasswordModalOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [createModalOpen, roleModalOpen, resetModalOpen, tempPasswordModalOpen]);
+
   const renderUsersTable = (list, options = {}) => {
     const { isDeletedPartition = false } = options;
     return (
@@ -792,7 +806,7 @@ export default function AdminPanel() {
           <p>{stats.resetPending}</p>
         </button>
       </section>
-      {error && <div className="admin-error">{error}</div>}
+      {error && <div className="admin-error" role="alert">{error}</div>}
 
       <section className="panel recent-session-panel">
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
@@ -883,12 +897,13 @@ export default function AdminPanel() {
       </section>
       {createModalOpen && (
         <div className="admin-modal-overlay" onClick={() => setCreateModalOpen(false)}>
-          <div className="admin-modal" onClick={(e) => e.stopPropagation()}>
+          <div className="admin-modal" role="dialog" aria-modal="true" aria-label="Create User" onClick={(e) => e.stopPropagation()}>
             <div className="admin-modal-header">
               <h3>Create User</h3>
               <button
                 type="button"
                 className="admin-modal-close"
+                aria-label="Close dialog"
                 onClick={() => setCreateModalOpen(false)}
               >
                 ×
@@ -945,7 +960,7 @@ export default function AdminPanel() {
                   placeholder="Enter city"
                 />
               </label>
-              {createFormError && <div className="admin-form-error">{createFormError}</div>}
+              {createFormError && <div className="admin-form-error" role="alert">{createFormError}</div>}
               <div className="admin-form-actions">
                 <button type="button" className="secondary-btn" onClick={() => setCreateModalOpen(false)}>
                   Cancel
@@ -960,12 +975,13 @@ export default function AdminPanel() {
       )}
       {roleModalOpen && (
         <div className="admin-modal-overlay" onClick={() => setRoleModalOpen(false)}>
-          <div className="admin-modal" onClick={(e) => e.stopPropagation()}>
+          <div className="admin-modal" role="dialog" aria-modal="true" aria-label="Update Permissions / Role" onClick={(e) => e.stopPropagation()}>
             <div className="admin-modal-header">
               <h3>Update Permissions / Role</h3>
               <button
                 type="button"
                 className="admin-modal-close"
+                aria-label="Close dialog"
                 onClick={() => setRoleModalOpen(false)}
               >
                 ×
@@ -988,7 +1004,7 @@ export default function AdminPanel() {
                   <option value="manager">manager</option>
                 </select>
               </label>
-              {roleFormError && <div className="admin-form-error">{roleFormError}</div>}
+              {roleFormError && <div className="admin-form-error" role="alert">{roleFormError}</div>}
               <div className="admin-form-actions">
                 <button type="button" className="secondary-btn" onClick={() => setRoleModalOpen(false)}>
                   Cancel
@@ -1003,12 +1019,13 @@ export default function AdminPanel() {
       )}
       {resetModalOpen && (
         <div className="admin-modal-overlay" onClick={() => setResetModalOpen(false)}>
-          <div className="admin-modal" onClick={(e) => e.stopPropagation()}>
+          <div className="admin-modal" role="dialog" aria-modal="true" aria-label="Reset Password" onClick={(e) => e.stopPropagation()}>
             <div className="admin-modal-header">
               <h3>Reset Password</h3>
               <button
                 type="button"
                 className="admin-modal-close"
+                aria-label="Close dialog"
                 onClick={() => setResetModalOpen(false)}
               >
                 ×
@@ -1016,7 +1033,7 @@ export default function AdminPanel() {
             </div>
             {resetSuccessUsername ? (
               <div className="admin-form admin-form-single">
-                <div className="admin-form-success">
+                <div className="admin-form-success" role="status">
                   Password reset for <strong>{resetSuccessUsername}</strong>.
                   <br />
                   They must sign in with this new password — the portal will
@@ -1061,7 +1078,7 @@ export default function AdminPanel() {
                   required
                 />
               </label>
-              {resetFormError && <div className="admin-form-error">{resetFormError}</div>}
+              {resetFormError && <div className="admin-form-error" role="alert">{resetFormError}</div>}
               <div className="admin-form-actions">
                 <button type="button" className="secondary-btn" onClick={() => setResetModalOpen(false)}>
                   Cancel
@@ -1077,12 +1094,13 @@ export default function AdminPanel() {
       )}
       {tempPasswordModalOpen && (
         <div className="admin-modal-overlay">
-          <div className="admin-modal" onClick={(e) => e.stopPropagation()}>
+          <div className="admin-modal" role="dialog" aria-modal="true" aria-label="Temporary Password" onClick={(e) => e.stopPropagation()}>
             <div className="admin-modal-header">
               <h3>Temporary Password</h3>
               <button
                 type="button"
                 className="admin-modal-close"
+                aria-label="Close dialog"
                 onClick={() => setTempPasswordModalOpen(false)}
               >
                 ×
@@ -1101,9 +1119,9 @@ export default function AdminPanel() {
                     want to set a specific password. */}
                 <input value={tempPasswordData.password || (tempPasswordError ? "" : "Generating...")} readOnly />
               </label>
-              {tempPasswordError && <div className="admin-form-error">{tempPasswordError}</div>}
+              {tempPasswordError && <div className="admin-form-error" role="alert">{tempPasswordError}</div>}
               {tempPasswordData.password && (
-                <div className="admin-form-success">
+                <div className="admin-form-success" role="status">
                   Copy this password and share it with <strong>{tempPasswordData.username}</strong> through
                   a secure channel — it won't be shown again. They must sign in with it, and the portal will
                   immediately require them to set a password of their own choosing before they can reach

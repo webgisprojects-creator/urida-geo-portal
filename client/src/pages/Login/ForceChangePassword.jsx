@@ -98,6 +98,7 @@ export default function ForceChangePassword() {
           </p>
           {message && (
             <div
+              role={messageType === "success" ? "status" : "alert"}
               className={`form__message${messageType === "success" ? " form__message--success" : ""}`}
             >
               {message}
@@ -107,6 +108,7 @@ export default function ForceChangePassword() {
             <div className="form__input-group">
               <input
                 type="password"
+                aria-label="New password"
                 placeholder="New Password"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
@@ -117,6 +119,7 @@ export default function ForceChangePassword() {
             <div className="form__input-group">
               <input
                 type="password"
+                aria-label="Confirm new password"
                 placeholder="Confirm New Password"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}

@@ -99,3 +99,28 @@ test('logThrottled prints once per window', async () => {
   } finally { console.error = orig; }
   assert.equal(n, 2);
 });
+
+import { clampLimit } from '../src/utils/pageLimit.js';
+import { tokenBlacklist, sessionCache, purgeExpiredTokens, evictStaleSessions } from '../src/middleware/authMiddleware.js';
+
+test('clampLimit caps, defaults, and keeps 0 only when allowed', () => {
+  assert.equal(clampLimit(1000000, 50, 1000), 1000);
+  assert.equal(clampLimit(NaN, 50, 1000), 50);
+  assert.equal(clampLimit(-5, 50, 1000), 50);
+  assert.equal(clampLimit(0, 50, 1000), 50);
+  assert.equal(clampLimit(0, 1000, 1000, true), 0);
+  assert.equal(clampLimit(200, 50, 1000), 200);
+});
+
+test('purge drops expired blacklist entries and eviction drops stale sessions', () => {
+  tokenBlacklist.set('old', Date.now() - 1000);
+  tokenBlacklist.set('live', Date.now() + 60000);
+  purgeExpiredTokens();
+  assert.equal(tokenBlacklist.has('old'), false);
+  assert.equal(tokenBlacklist.has('live'), true);
+  sessionCache.set('stale', { cachedAt: Date.now() - 3600000 });
+  sessionCache.set('fresh', { cachedAt: Date.now() });
+  evictStaleSessions();
+  assert.equal(sessionCache.has('stale'), false);
+  assert.equal(sessionCache.has('fresh'), true);
+});
