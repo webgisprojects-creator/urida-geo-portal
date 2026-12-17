@@ -10675,7 +10675,7 @@ const MapContainer = forwardRef(({
                         />
                         <span>
                           {patch.patch_id}
-                          <PatchProjects projects={patch.projects} />
+                          <PatchProjects projects={patch.projects} myProjectId={isFieldTaskMode ? new URLSearchParams(location.search).get("project_id") : null} />
                         </span>
                       </label>
                     ))}
