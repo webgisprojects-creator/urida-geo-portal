@@ -1,5 +1,6 @@
 // src/components/MapContainer.jsx
 /* OpenLayers map engine: base layers, WMS/WFS overlays, popups, drawing, legend, analysis layers. */
+import PatchProjects from "./PatchProjects";
 import React, { useEffect, useRef, useState, forwardRef, useImperativeHandle, useMemo, useCallback } from "react";
 import { createPortal } from "react-dom";
 import "ol/ol.css";
@@ -8410,7 +8411,7 @@ const MapContainer = forwardRef(({
           feature: "Chainage",
           message: `${data.message || "Patch already exists. Please select it from the checkbox list."}${
             data.projects?.length
-              ? ` Already in ${data.projects.map((pr) => `Project ${Math.round(Number(pr.project_id))} (Officer ${pr.user_id})`).join(", ")}.`
+              ? ` Already in ${data.projects.map((pr) => `Project ${Math.round(Number(pr.project_id))}`).join(", ")}.`
               : ""
           }`,
           dedupeKey: `patch-exists|${city}|${roadId}|${Date.now()}`,
@@ -10674,11 +10675,7 @@ const MapContainer = forwardRef(({
                         />
                         <span>
                           {patch.patch_id}
-                          <small style={{ display: "block", opacity: 0.75 }}>
-                            {patch.projects?.length
-                              ? patch.projects.map((pr) => `Project ${Math.round(Number(pr.project_id))} · Officer ${pr.user_id}`).join(", ")
-                              : "Not submitted to any project"}
-                          </small>
+                          <PatchProjects projects={patch.projects} />
                         </span>
                       </label>
                     ))}
