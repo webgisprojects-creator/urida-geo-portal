@@ -1,11 +1,14 @@
 // src/components/MapContainer.jsx
 /* OpenLayers map engine: base layers, WMS/WFS overlays, popups, drawing, legend, analysis layers. */
+import PatchProjects from "./PatchProjects";
 import React, { useEffect, useRef, useState, forwardRef, useImperativeHandle, useMemo, useCallback } from "react";
 import { createPortal } from "react-dom";
 import "ol/ol.css";
 import { saveAs } from "file-saver";
 
 import OLMap from "ol/Map";
+import { unByKey } from "ol/Observable";
+import { setCapped } from "../utils/cappedCache";
 import View from "ol/View";
 import TileLayer from "ol/layer/Tile";
 import ImageLayer from "ol/layer/Image";
@@ -17,7 +20,7 @@ import ImageWMS from "ol/source/ImageWMS";
 import VectorSource from "ol/source/Vector";
 import GeoJSON from "ol/format/GeoJSON";
 import Feature from "ol/Feature";
-import { getCenter, buffer as bufferExtent, getWidth, getHeight, createEmpty, extend, intersects as extentsIntersect } from "ol/extent";
+import { getCenter, buffer as bufferExtent, getWidth, getHeight, createEmpty, extend, isEmpty as isEmptyExtent, intersects as extentsIntersect } from "ol/extent";
 import { defaults as defaultControls } from "ol/control";
 import { Style, Stroke, Fill, Circle as CircleStyle, Icon } from "ol/style";
 import Point from "ol/geom/Point";
@@ -29,7 +32,8 @@ import { attachMapLoadingTracker } from "../utils/mapLoadingTracker";
 import { getIsLowBandwidth } from "../utils/networkStatus";
 import MapNavigation from "./MapNavigation"; // ⭐ NEW: Google Maps style navigation suite
 import TextStyle from "ol/style/Text";//chainage
-import { chainageCityConfig } from "../assets/configs/chainageCityConfig";//chainage
+import { useChainageStatus, chainageUnavailableMessage } from "../utils/chainageAvailability";//chainage
+import { getChainageCityConfig, chainageFeatureBlocked } from "../utils/chainageConfig";//chainage
 import { useLocation } from "react-router-dom";//chainage
 
 // Import Icons
@@ -67,8 +71,10 @@ import { resolveDssModule, dssLegendKeyFromRule, DSS_MODULE_ORDER } from "../ass
 import MapLegend from "./MapLegend";
 import Overlay from "ol/Overlay";
 import { drawWatermark } from "../utils/gisExport"; //chainage
+import { chooseEntryView } from "../utils/kmcEntryView";
 import rsacBanner from "../assets/Login/rsac_banner2.png"; //chainage
 import { getGeoserverBase } from "../utils/geoserverBase";
+import { getLcluInfo, lcluSig } from "../utils/layerCatalog";
 import { TILE_CACHE_BASE, getWorkspaceFromLayerName } from "../mapDelivery/cacheUrls";
 import {
   makeCachedXyzSource,
@@ -408,13 +414,20 @@ const LCLU_ICON_MAP = {
 // Jhansi_LCLU_ULU, ...) — reduce them to the stable type suffix before
 // looking up the icon. Layers without a mapped icon (ULU polygons,
 // Bridge_Culvert lines) keep their GeoServer-rendered WMS symbol.
-const getLcluIcon = (id) => {
+const LCLU_KEY_ICON_MAP = {
+  bus_stop: lcluBusStopIcon,
+  communication_tower: lcluCommunicationIcon,
+  communication_point: lcluCommunicationIcon,
+  community_toilet: lcluCommunityToiletIcon,
+  fire_station: lcluFireStationIcon,
+};
+const getLcluIcon = (id, keyById) => {
   const suffix = String(id || "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_")
     .split("lclu_")
     .pop();
-  return LCLU_ICON_MAP[suffix] || null;
+  return LCLU_ICON_MAP[suffix] || LCLU_KEY_ICON_MAP[keyById?.[id]] || null;
 };
 // Uniform icon sizing: every amenity/other icon renders at the ATM bank's
 // footprint (48px source image x 0.95 scale multiplier) instead of the old
@@ -895,7 +908,7 @@ const getSearchPinSvg = () => {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 };
 
-const createAmenityStyle = (id, isDark = false) => (feature, resolution) => {
+const createAmenityStyle = (id, isDark = false, keyById = null) => (feature, resolution) => {
   const type = getGeomType(feature);
   const key = `${id}:${type}:${isDark ? 'dark' : 'light'}`;
   const cached = AMENITY_STYLE_CACHE.get(key);
@@ -934,7 +947,7 @@ const createAmenityStyle = (id, isDark = false) => (feature, resolution) => {
 
   let style = null;
   if (type === "Point" || type === "MultiPoint") {
-    const iconSrc = AMENITY_ICON_MAP[id] || getLcluIcon(id) || defaultIcon;
+    const iconSrc = AMENITY_ICON_MAP[id] || getLcluIcon(id, keyById) || defaultIcon;
     const iconSize = getIconImgSize(id);
     const pinStyle = new Style({
       image: new Icon({
@@ -1110,12 +1123,73 @@ const cityViews = {
   default: { center: fromLonLat([80.9462, 26.8467]), zoom: 6 },
 };
 
+const LCLU_UNCACHEABLE = new Set(["bus_stop", "bridge_culvert", "Kanpur_LCLU_Bus_Stop_Point", "Kanpur_LCLU_Bridge_Culvert"]);
+// Catalog layers go client-side only when they already have an icon; the rest stay GeoServer-styled tiles.
+const isLcluVector = (id, info) => !!getLcluIcon(id, info.keyById) && (info.source !== "catalog" || info.geometryById[id] === "point");
+// The transparency slider fades only areal fills (catalog polygons such as land use); points and lines stay opaque.
+// Config (non-catalog) layers keep the old behaviour: all fade.
+const lcluFadeable = (id, info) => info.source !== "catalog" || info.geometryById[id] === "polygon";
+
+const buildLcluLayers = (info, isDark, layerVisibility, lcluOpacity) => {
+  const lcluLayers = {};
+  info.ids.forEach((id) => {
+      const layerName = info.layerNameById[id];
+      const normalizedName = normalizeLayerName(layerName);
+      if (!normalizedName) return;
+      if (isLcluVector(id, info)) {
+        // Point layer with a dedicated icon — render client-side exactly
+        // like the amenity layers (WFS features + pin/badge/icon style) so
+        // toggling it shows icon markers instead of GeoServer's generic
+        // point symbol, and so the legend can report a live feature count.
+        const source = new VectorSource(manualVectorSourceOptions());
+        lcluLayers[id] = new VectorLayer({
+          title: `LCLU: ${id}`,
+          visible: !!layerVisibility?.lclu?.[id],
+          opacity: lcluFadeable(id, info) && Number.isFinite(lcluOpacity) ? lcluOpacity : 1,
+          source,
+          style: createAmenityStyle(id, isDark, info.keyById),
+          declutter: false,
+          renderMode: "image",
+          updateWhileAnimating: false,
+          updateWhileInteracting: false,
+        });
+        lcluLayers[id].set("legendColor", getAmenityColor(id, isDark));
+        lcluLayers[id].setZIndex(39994);
+      } else {
+        lcluLayers[id] = new TileLayer({
+          title: `LCLU: ${id}`,
+          visible: !!layerVisibility?.lclu?.[id],
+          opacity: lcluFadeable(id, info) && Number.isFinite(lcluOpacity) ? lcluOpacity : 1,
+          // Routed through GWC + the local tile cache like every other
+          // static/non-CQL-filtered overlay (see makeTileWmsSource) instead
+          // of a raw direct-to-GeoServer TileWMS with a permanent cache-buster
+          // baked into its initial params — the visibility-toggle effect
+          // already calls updateParams({_t: Date.now()}) itself whenever this
+          // layer's LAYERS param actually changes, so a static initial
+          // construction doesn't lose any freshness.
+          source: makeTileWmsSource({
+            layerName: normalizedName,
+            workspace: getWorkspaceFromLayerName(normalizedName, "Road_Network"),
+            // GWC answers 400 "Problem communicating with GeoServer" for the renamed
+            // Kanpur culvert layer (plain WMS works), so it skips the GWC cache.
+            cacheable: !LCLU_UNCACHEABLE.has(info.keyById[id] || id),
+          }),
+        });
+        // Areal fills (catalog polygons) sit behind roads/lines/points, above the basemap; lines/unknown/config stay at 55.
+        lcluLayers[id].setZIndex(info.source === "catalog" && info.geometryById[id] === "polygon" ? 10 : 55);
+      }
+    });
+  Object.entries(lcluLayers).forEach(([id, layer]) => layer.set("fadeable", lcluFadeable(id, info)));
+  return lcluLayers;
+};
+
 const MapContainer = forwardRef(({
   city = "lucknow",
   showChainage,//chainage
   mode = "DASHBOARD",//chainage
   layerVisibility = {},
   lcluOpacity = 1,
+  lcluInfo = null,
   streetViewVisible,
   streetLightVisible = false,
   streetLightGeojson = null,
@@ -1253,6 +1327,7 @@ const MapContainer = forwardRef(({
   const overlayRef = useRef(null);
   const popupRequestIdRef = useRef(0);
   const popupFeatureInfoAbortRef = useRef(null);
+  const specialHighlightRef = useRef(null); // outline of the clicked drain / other specialized feature
   const lastPopupWasRoadRef = useRef(false);
   const onPopupClosedRef = useRef(onPopupClosed);
   const onRoadSelectedRef = useRef(onRoadSelected);
@@ -1310,6 +1385,10 @@ const MapContainer = forwardRef(({
   const otherLayersRef = useRef({});
   const utilityLayersRef = useRef({});
   const lcluLayersRef = useRef({});
+  const lcluSigValue = lcluSig(lcluInfo);
+  const lcluInfoRef = useRef(null);
+  const lcluBuiltSigRef = useRef(null);
+  lcluInfoRef.current = lcluInfo;
   const amenitiesGroupRef = useRef(null);
   const othersGroupRef = useRef(null);
   const utilityGroupRef = useRef(null);
@@ -1478,6 +1557,9 @@ const MapContainer = forwardRef(({
 `)}`;
   const urlLocationMarkerSourceRef = useRef(new VectorSource());//chainage
   const urlLocationMarkerLayerRef = useRef(null);//chainage
+  // Set when the KMC link's lat/long is not in the assigned ward (see "KMC entry view").
+  const entryPointRejectedRef = useRef(false);
+  const entryViewDoneForRef = useRef("");
   // Full-size pin while the worker hasn't picked a road yet ("you were
   // dropped here"); once a road is selected, the pin has done its job and
   // only needs to stay as a low-key reference point, not compete visually
@@ -1553,7 +1635,17 @@ const MapContainer = forwardRef(({
     );
   };
 
-  const cfg1 = chainageCityConfig[city?.toLowerCase()];//chainage
+  const { status: chainageStatus } = useChainageStatus(city);//chainage
+  // Keyed by content: status objects are replaced on every refresh, and cfg1 is a dependency of the
+  // map-building effect below, so a new object with the same layers must not rebuild the map.
+  // A later failed status check must not drop an already-known config (that would rebuild the map again).
+  const lastCfg1Ref = useRef({ city: null, cfg: null });
+  const cfg1Fresh = getChainageCityConfig(city, chainageStatus);
+  if (cfg1Fresh) lastCfg1Ref.current = { city, cfg: cfg1Fresh };
+  const cfg1Raw = cfg1Fresh || (lastCfg1Ref.current.city === city ? lastCfg1Ref.current.cfg : null);
+  const cfg1Key = cfg1Raw ? `${cfg1Raw.roadLayer}|${cfg1Raw.chainageLayer}|${cfg1Raw.chainageStyle}` : "";
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const cfg1 = useMemo(() => cfg1Raw, [city, cfg1Key]);//chainage
   const [featureNotice, setFeatureNotice] = useState(null);
   const featureNoticeKeysRef = useRef(new Set());
 
@@ -1966,7 +2058,7 @@ const MapContainer = forwardRef(({
         },
       };
       const title = String(name || kind || "Location");
-      osmReverseCacheRef.current.set(cacheKey, { ts: Date.now(), feature, title });
+      setCapped(osmReverseCacheRef.current, cacheKey, { ts: Date.now(), feature, title }, 200);
       if (showPopupRef.current) {
         await showPopupRef.current(feature, title, center, false, false, null, true);
       }
@@ -2296,7 +2388,7 @@ const MapContainer = forwardRef(({
         const count = extractWfsCount(text);
         if (!Number.isFinite(count)) return;
         if (cacheTtlMs > 0) {
-          cacheRef.current.set(cacheKey, { ts: Date.now(), count });
+          setCapped(cacheRef.current, cacheKey, { ts: Date.now(), count }, 200);
         }
         updateWfsCounts(id, prefix, count, "hits");
       };
@@ -2408,7 +2500,7 @@ const MapContainer = forwardRef(({
         // doFetch(false) already applied features and resolves undefined.
         if (abortSignal?.aborted || !data) return;
         if (cacheTtlMs > 0) {
-          cacheRef.current.set(cacheKey, { ts: Date.now(), data });
+          setCapped(cacheRef.current, cacheKey, { ts: Date.now(), data }, 40);
         }
         applyWfsData(layer, data, projection, id, prefix);
       })
@@ -2556,7 +2648,7 @@ const MapContainer = forwardRef(({
       const data = await response.json();
       if (abortSignal?.aborted) return;
       const elements = Array.isArray(data?.elements) ? data.elements : [];
-      osmAmenityCacheRef.current.set(cacheKey, { ts: Date.now(), data: elements });
+      setCapped(osmAmenityCacheRef.current, cacheKey, { ts: Date.now(), data: elements }, 40);
       applyOsmAmenityData(elements, projection, amenityIds);
     } catch (error) {
       if (abortSignal?.aborted || error?.name === "AbortError") return;
@@ -2730,7 +2822,7 @@ const MapContainer = forwardRef(({
       if (!response.ok) return;
       const json = await response.json();
       const data = json.elements || [];
-      osmUtilityCacheRef.current.set(cacheKey, { ts: Date.now(), data });
+      setCapped(osmUtilityCacheRef.current, cacheKey, { ts: Date.now(), data }, 40);
       applyOsmUtilityData(data, projection, otherIds);
     } catch (err) {
       if (err.name !== "AbortError") {
@@ -2764,7 +2856,7 @@ const MapContainer = forwardRef(({
       const data = await response.json();
       if (abortSignal?.aborted) return;
       const elements = Array.isArray(data?.elements) ? data.elements : [];
-      osmOtherCacheRef.current.set(cacheKey, { ts: Date.now(), data: elements });
+      setCapped(osmOtherCacheRef.current, cacheKey, { ts: Date.now(), data: elements }, 40);
       applyOsmOtherData(elements, projection, otherIds);
     } catch (error) {
       if (abortSignal?.aborted || error?.name === "AbortError") return;
@@ -3338,50 +3430,8 @@ const MapContainer = forwardRef(({
     roadClassLayersRef.current = roadClassLayers;
 
     const isDark = baseMap === "satellite" || baseMap === "toner";
-    const lcluLayers = {};
-    Object.entries(cfg.LCLUClassifications || {}).forEach(([id, layerName]) => {
-      const normalizedName = normalizeLayerName(layerName);
-      if (!normalizedName) return;
-      if (getLcluIcon(id)) {
-        // Point layer with a dedicated icon — render client-side exactly
-        // like the amenity layers (WFS features + pin/badge/icon style) so
-        // toggling it shows icon markers instead of GeoServer's generic
-        // point symbol, and so the legend can report a live feature count.
-        const source = new VectorSource(manualVectorSourceOptions());
-        lcluLayers[id] = new VectorLayer({
-          title: `LCLU: ${id}`,
-          visible: !!layerVisibility?.lclu?.[id],
-          opacity: Number.isFinite(lcluOpacity) ? lcluOpacity : 1,
-          source,
-          style: createAmenityStyle(id, isDark),
-          declutter: false,
-          renderMode: "image",
-          updateWhileAnimating: false,
-          updateWhileInteracting: false,
-        });
-        lcluLayers[id].set("legendColor", getAmenityColor(id, isDark));
-        lcluLayers[id].setZIndex(39994);
-      } else {
-        lcluLayers[id] = new TileLayer({
-          title: `LCLU: ${id}`,
-          visible: !!layerVisibility?.lclu?.[id],
-          opacity: Number.isFinite(lcluOpacity) ? lcluOpacity : 1,
-          // Routed through GWC + the local tile cache like every other
-          // static/non-CQL-filtered overlay (see makeTileWmsSource) instead
-          // of a raw direct-to-GeoServer TileWMS with a permanent cache-buster
-          // baked into its initial params — the visibility-toggle effect
-          // already calls updateParams({_t: Date.now()}) itself whenever this
-          // layer's LAYERS param actually changes, so a static initial
-          // construction doesn't lose any freshness.
-          source: makeTileWmsSource({
-            layerName: normalizedName,
-            workspace: getWorkspaceFromLayerName(normalizedName, "Road_Network"),
-            cacheable: id !== "Kanpur_LCLU_Bus_Stop_Point",
-          }),
-        });
-        lcluLayers[id].setZIndex(55);
-      }
-    });
+    const lcluLayers = buildLcluLayers(getLcluInfo(lcluInfoRef.current, cfg), isDark, layerVisibility, lcluOpacity);
+    lcluBuiltSigRef.current = lcluSig(lcluInfoRef.current);
     lcluLayersRef.current = lcluLayers;
 
     const amenityLayers = {};
@@ -4102,7 +4152,7 @@ const MapContainer = forwardRef(({
     };
 
     // Click Handler for Popup
-    map.on("singleclick", async (evt) => {
+    const singleClickKey = map.on("singleclick", async (evt) => {
       if (drawInteractionRef.current || drawingActiveRef.current) {
         overlay.setPosition(undefined);
         return;
@@ -4113,6 +4163,12 @@ const MapContainer = forwardRef(({
       }
       const featureInfoController = new AbortController();
       popupFeatureInfoAbortRef.current = featureInfoController;
+
+      // Each click starts without the outline of the previous specialized feature.
+      if (specialHighlightRef.current) {
+        map.removeLayer(specialHighlightRef.current);
+        specialHighlightRef.current = null;
+      }
 
       // 1. Check for Vector Features (e.g. Highlighted Road, Draw Layer)
       let vectorFeature = null;
@@ -4141,6 +4197,7 @@ const MapContainer = forwardRef(({
         // hit-test ahead of the actual road underneath it, since these
         // polygons cover virtually the entire visible map.
         if (title === "Zone Boundary" || title === "Ward Boundary") return;
+        if (layerId === "specialHighlight") return; // our own outline is not a click target
         vectorFeature = feature;
         vectorLayerTitle = title || "Feature";
         vectorIsRoad = layer === selectedRoadLayerRef.current;
@@ -4233,7 +4290,7 @@ const MapContainer = forwardRef(({
                 lng,
               },
             };
-            osmReverseCacheRef.current.set(cacheKey, { ts: Date.now(), feature, title: verifiedName });
+            setCapped(osmReverseCacheRef.current, cacheKey, { ts: Date.now(), feature, title: verifiedName }, 200);
             await showPopup(feature, verifiedName, anchorCoordinate, false, false, featureInfoController.signal);
             return;
           } catch (err) {
@@ -4351,7 +4408,7 @@ const MapContainer = forwardRef(({
 
         Object.values(specializedLayersRef.current).forEach((layer) => {
           if (layer.getVisible()) {
-            candidates.push({ layer, isRoad: false });
+            candidates.push({ layer, isRoad: false, special: true });
           }
         });
       }
@@ -4359,6 +4416,7 @@ const MapContainer = forwardRef(({
       let foundFeature = null;
       let foundTitle = "";
       let foundIsRoad = false;
+      let foundIsSpecial = false;
 
       for (const candidate of candidates) {
         const source = candidate.layer.getSource();
@@ -4372,6 +4430,7 @@ const MapContainer = forwardRef(({
             foundFeature = cached.feature;
             foundTitle = layerTitle;
             foundIsRoad = candidate.isRoad;
+            foundIsSpecial = !!candidate.special;
             break;
           }
           continue;
@@ -4400,10 +4459,11 @@ const MapContainer = forwardRef(({
             foundFeature = data.features[0];
             foundTitle = candidate.layer.get("title");
             foundIsRoad = candidate.isRoad;
-            featureInfoCacheRef.current.set(cacheKey, { ts: Date.now(), feature: foundFeature });
+            foundIsSpecial = !!candidate.special;
+            setCapped(featureInfoCacheRef.current, cacheKey, { ts: Date.now(), feature: foundFeature }, 100);
             break; // Stop at first match (topmost layer)
           }
-          featureInfoCacheRef.current.set(cacheKey, { ts: Date.now(), feature: null });
+          setCapped(featureInfoCacheRef.current, cacheKey, { ts: Date.now(), feature: null }, 100);
         } catch (err) {
           if (featureInfoController.signal.aborted) {
             return;
@@ -4445,8 +4505,31 @@ const MapContainer = forwardRef(({
             const gisIdKey = Object.keys(roadProps).find(k => k.toLowerCase() === 'gis_id');
             const rId = roadIdKey ? roadProps[roadIdKey] : null;
             const gId = gisIdKey ? roadProps[gisIdKey] : null;
-            if (rId) clickedGeometriesCacheRef.current.set(String(rId), geom);
-            if (gId) clickedGeometriesCacheRef.current.set(String(gId), geom);
+            if (rId) setCapped(clickedGeometriesCacheRef.current, String(rId), geom, 200);
+            if (gId) setCapped(clickedGeometriesCacheRef.current, String(gId), geom, 200);
+          }
+        }
+        // Drains and the other specialized layers are not roads, so the road
+        // highlight cannot draw them: outline the clicked feature on its own layer.
+        if (foundIsSpecial && foundFeature.geometry) {
+          const olFeat = toOlFeature(foundFeature, projection);
+          if (olFeat?.getGeometry?.()) {
+            const outline = new VectorLayer({
+              source: new VectorSource({ features: [olFeat] }),
+              style: new Style({
+                stroke: new Stroke({ color: "#FF6A00", width: 5 }),
+                fill: new Fill({ color: "rgba(255, 106, 0, 0.18)" }),
+                image: new CircleStyle({
+                  radius: 8,
+                  fill: new Fill({ color: "#FF6A00" }),
+                  stroke: new Stroke({ color: "#ffffff", width: 2 }),
+                }),
+              }),
+            });
+            outline.set("id", "specialHighlight");
+            outline.setZIndex(40000);
+            map.addLayer(outline);
+            specialHighlightRef.current = outline;
           }
         }
         await showPopup(
@@ -4498,8 +4581,8 @@ const MapContainer = forwardRef(({
                   const gisIdKey = Object.keys(nearestProps).find(k => k.toLowerCase() === 'gis_id');
                   const rId = roadIdKey ? nearestProps[roadIdKey] : null;
                   const gId = gisIdKey ? nearestProps[gisIdKey] : null;
-                  if (rId) clickedGeometriesCacheRef.current.set(String(rId), geom);
-                  if (gId) clickedGeometriesCacheRef.current.set(String(gId), geom);
+                  if (rId) setCapped(clickedGeometriesCacheRef.current, String(rId), geom, 200);
+                  if (gId) setCapped(clickedGeometriesCacheRef.current, String(gId), geom, 200);
                 }
               }
               await showPopup(nearest, "Road", popupCoord, true, true, featureInfoController.signal);
@@ -4555,12 +4638,12 @@ const MapContainer = forwardRef(({
                     },
                   };
                   const title = String(name || kind || "Landmark");
-                  osmReverseCacheRef.current.set(cacheKey, { ts: Date.now(), feature, title });
+                  setCapped(osmReverseCacheRef.current, cacheKey, { ts: Date.now(), feature, title }, 200);
                   await showPopup(feature, title, evt.coordinate, false, false);
                   return;
                 }
               }
-              osmReverseCacheRef.current.set(cacheKey, { ts: Date.now(), feature: null });
+              setCapped(osmReverseCacheRef.current, cacheKey, { ts: Date.now(), feature: null }, 200);
             } catch (err) {
               if (featureInfoController.signal.aborted) return;
             }
@@ -4738,11 +4821,11 @@ const MapContainer = forwardRef(({
           const rId = roadIdKey ? props[roadIdKey] : null;
           const gId = gisIdKey ? props[gisIdKey] : null;
           if (rId) {
-            clickedGeometriesCacheRef.current.set(String(rId), geometry);
+            setCapped(clickedGeometriesCacheRef.current, String(rId), geometry, 200);
             console.log("[MapContainer] Cached geometry for road_id:", rId);
           }
           if (gId) {
-            clickedGeometriesCacheRef.current.set(String(gId), geometry);
+            setCapped(clickedGeometriesCacheRef.current, String(gId), geometry, 200);
             console.log("[MapContainer] Cached geometry for gis_id:", gId);
           }
         } else if (feature?.geometry && projection) {
@@ -4755,11 +4838,11 @@ const MapContainer = forwardRef(({
             const rId = roadIdKey ? props[roadIdKey] : null;
             const gId = gisIdKey ? props[gisIdKey] : null;
             if (rId) {
-              clickedGeometriesCacheRef.current.set(String(rId), wmsGeometry);
+              setCapped(clickedGeometriesCacheRef.current, String(rId), wmsGeometry, 200);
               console.log("[MapContainer] Cached WMS geometry for road_id:", rId);
             }
             if (gId) {
-              clickedGeometriesCacheRef.current.set(String(gId), wmsGeometry);
+              setCapped(clickedGeometriesCacheRef.current, String(gId), wmsGeometry, 200);
               console.log("[MapContainer] Cached WMS geometry for gis_id:", gId);
             }
           }
@@ -4811,7 +4894,7 @@ const MapContainer = forwardRef(({
               const dbRes = await fetch(`/api/road-networks/${city}/road/${gisId}`);
               if (dbRes.ok) {
                 const dbData = await dbRes.json();
-                roadDetailsCacheRef.current.set(detailsCacheKey, dbData);
+                setCapped(roadDetailsCacheRef.current, detailsCacheKey, dbData, 100);
                 displayProps = { ...dbData };
                 finalTitle = dbData.road_name || finalTitle;
                 const refreshedHtml = buildPopupHtml(displayProps, finalTitle, true, streetViewInfo);
@@ -4902,15 +4985,61 @@ const MapContainer = forwardRef(({
         if (map.overviewMapControl) {
           map.removeControl(map.overviewMapControl);
         }
+        unByKey(singleClickKey);
+        const clearAll = (layers) => layers.forEach((l) => {
+          if (l.getLayers) clearAll(l.getLayers().getArray());
+          else if (l.getSource?.() instanceof VectorSource) l.getSource().clear();
+        });
+        try { clearAll(map.getLayers().getArray()); } catch { }
         map.setTarget(null);
+        // map.dispose() is deliberately not called yet: late async callbacks may still use this map; add it once checked in a browser.
       }
+      [amenityWfsCacheRef, otherWfsCacheRef, utilityWfsCacheRef, lcluWfsCacheRef,
+        amenityWfsCountCacheRef, otherWfsCountCacheRef, utilityWfsCountCacheRef, lcluWfsCountCacheRef,
+        osmAmenityCacheRef, osmOtherCacheRef, osmUtilityCacheRef, featureInfoCacheRef,
+        osmReverseCacheRef, roadDetailsCacheRef, clickedGeometriesCacheRef,
+      ].forEach((r) => r.current.clear());
       mapRef.current = null;
       cityClipRingsRef.current = null;
       stopLoadingTrackerRef.current?.();
       stopLoadingTrackerRef.current = null;
       setMapReady(false);
     };
-  }, [city]);
+    // cfg1: a city discovered at runtime (e.g. Ayodhya) gets its chainage config after the first render;
+    // without it here the road/chainage layers and the chainage click branch were never built for it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [city, cfg1]);
+
+  // Catalog arrives after the map is built: swap only the LCLU layers, never the map.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || lcluBuiltSigRef.current === lcluSigValue) return;
+    lcluBuiltSigRef.current = lcluSigValue;
+    Object.values(lcluLayersRef.current || {}).forEach((l) => {
+      map.removeLayer(l);
+      l.getSource?.()?.clear?.();
+      l.dispose?.();
+    });
+    const cfg = cityConfig[(city || "").toLowerCase()] || {};
+    const isDark = baseMap === "satellite" || baseMap === "toner";
+    const next = buildLcluLayers(getLcluInfo(lcluInfoRef.current, cfg), isDark, layerVisibility, lcluOpacity);
+    Object.values(next).forEach((l) => map.addLayer(l));
+    lcluLayersRef.current = next;
+    // Refetch GeoServer colours for the new icon layers only; other layers' colours stay.
+    const info = getLcluInfo(lcluInfoRef.current, cfg);
+    Object.entries(next).forEach(([id, layer]) => {
+      if (!isLcluVector(id, info)) return;
+      fetchLegendColor(info.layerNameById[id]).then((color) => {
+        if (!color || lcluLayersRef.current[id] !== layer) return;
+        GEOSERVER_LAYER_COLORS[id] = color;
+        [PIN_SVG_CACHE, AMENITY_BADGE_SVG_CACHE].forEach((c) => { c.delete(`${id}|light`); c.delete(`${id}|dark`); });
+        for (const k of AMENITY_STYLE_CACHE.keys()) if (k.startsWith(`${id}:`)) AMENITY_STYLE_CACHE.delete(k);
+        layer.setStyle(createAmenityStyle(id, isDark, info.keyById));
+        layer.set("legendColor", getAmenityColor(id, isDark));
+      });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lcluSigValue]);
 
   // Fetch per-class colors for the legacy DSS GeoJSON overlays from each
   // module's GeoServer layer style — replaces the hard-coded status colors.
@@ -5028,11 +5157,11 @@ const MapContainer = forwardRef(({
     // Same isFieldTaskMode-equivalent gate as the marker-placement effect —
     // a lat/lon pair alone (no project_id/user_id) isn't a real field-task
     // redirect, so it shouldn't suppress the normal boundary-fit either.
-    const hasUrlTarget =
-      urlParams.has("latitude") &&
-      urlParams.has("longitude") &&
-      !!(urlParams.get("project_id") && urlParams.get("user_id"));
-    if (hasUrlTarget) return; // redirected chainage marker owns the initial view
+    // A KMC link with or without lat/long owns the first view (see the
+    // "KMC entry view" effect): lat/long is not guaranteed to be present or
+    // to belong to the assigned ward.
+    const hasUrlTarget = !!(urlParams.get("project_id") && urlParams.get("user_id"));
+    if (hasUrlTarget) return; // redirected chainage link owns the initial view
     const cityKey = city.toLowerCase();
     const cfg = cityConfig[cityKey] || {};
     // Zone boundary first, ward boundary as the fallback reference when a
@@ -5229,7 +5358,7 @@ const MapContainer = forwardRef(({
     });
     Object.entries(lcluLayersRef.current || {}).forEach(([id, layer]) => {
       if (layer && typeof layer.setStyle === "function") {
-        layer.setStyle(createAmenityStyle(id, isDark));
+        layer.setStyle(createAmenityStyle(id, isDark, lcluInfoRef.current?.keyById));
         layer.set("legendColor", getAmenityColor(id, isDark));
       }
     });
@@ -5257,8 +5386,8 @@ const MapContainer = forwardRef(({
         .map(([id, u]) => [id, typeof u === "string" ? u : u?.layer]),
       // Only the icon-styled vector LCLU layers need a client-side color —
       // the WMS-backed ones are already GeoServer-styled server-side.
-      ...Object.entries(cfg.LCLUClassifications || {})
-        .filter(([id]) => getLcluIcon(id)),
+      ...Object.entries(getLcluInfo(lcluInfoRef.current, cfg).layerNameById)
+        .filter(([id]) => isLcluVector(id, getLcluInfo(lcluInfoRef.current, cfg))),
     ];
 
     const dropCachedStyles = (id) => {
@@ -5295,7 +5424,7 @@ const MapContainer = forwardRef(({
       restyle(osmOtherLayersRef.current, createOtherStyle);
       restyle(utilityLayersRef.current, createOtherStyle);
       restyle(osmUtilityLayersRef.current, createOtherStyle);
-      restyle(lcluLayersRef.current, createAmenityStyle);
+      restyle(lcluLayersRef.current, (id, d) => createAmenityStyle(id, d, lcluInfoRef.current?.keyById));
       // Analysis overlays borrow their subject amenity's GeoServer color —
       // repaint them and their legend swatches once the colors land,
       // otherwise layers toggled before this fetch kept the fallback gray.
@@ -5694,7 +5823,7 @@ const MapContainer = forwardRef(({
           Object.entries(lcluLayersRef.current).forEach(([id, layer]) => {
             if (!layer.getVisible()) return;
             const cfg = cityConfig[(city || "").toLowerCase()] || {};
-            const layerName = cfg.LCLUClassifications?.[id];
+            const layerName = getLcluInfo(lcluInfoRef.current, cfg).layerNameById[id];
             if (!layerName) return;
             const layerExtentKey = layer.get("extentKey");
             if (layerExtentKey === extentKey) return;
@@ -6749,7 +6878,7 @@ const MapContainer = forwardRef(({
       }
       if (!map || !view || !projection || !extent) return;
       const cfg = cityConfig[(city || "").toLowerCase()] || {};
-      const layerName = cfg.LCLUClassifications?.[id];
+      const layerName = getLcluInfo(lcluInfoRef.current, cfg).layerNameById[id];
       if (!layerName) return;
       layer.set("extentKey", extentKey);
       if (!isWms) {
@@ -7044,7 +7173,7 @@ const MapContainer = forwardRef(({
         abortSignal: otherOsmController.signal,
       });
     }
-  }, [layerVisibility, city, selectedRoadToken, selectedZone, selectedWard]);
+  }, [layerVisibility, city, selectedRoadToken, selectedZone, selectedWard, lcluSigValue]);
 
   // Deliberately its own tiny effect, isolated from the big visibility-sync
   // effect above (which force-refreshes WMS tiles via updateParams whenever
@@ -7058,7 +7187,7 @@ const MapContainer = forwardRef(({
   // sync logic per tick.
   useEffect(() => {
     Object.values(lcluLayersRef.current || {}).forEach((layer) => {
-      layer.setOpacity(Number.isFinite(lcluOpacity) ? lcluOpacity : 1);
+      layer.setOpacity(layer.get("fadeable") !== false && Number.isFinite(lcluOpacity) ? lcluOpacity : 1);
     });
   }, [lcluOpacity]);
 
@@ -7660,12 +7789,12 @@ const MapContainer = forwardRef(({
                   const roadId = props.road_id;
                   const gisId = props.gis_id;
                   if (roadId && geom) {
-                    clickedGeometriesCacheRef.current.set(String(roadId), geom);
+                    setCapped(clickedGeometriesCacheRef.current, String(roadId), geom, 200);
                     cachedAny = true;
                     console.log("[MapContainer] Fetched and cached geometry for road_id:", roadId);
                   }
                   if (gisId && geom) {
-                    clickedGeometriesCacheRef.current.set(String(gisId), geom);
+                    setCapped(clickedGeometriesCacheRef.current, String(gisId), geom, 200);
                     cachedAny = true;
                   }
                 });
@@ -7844,10 +7973,7 @@ const MapContainer = forwardRef(({
       // lat/lon pair alone isn't a real field-task redirect without
       // project_id/user_id too.
       const urlParams = new URLSearchParams(location.search);
-      const hasUrlTarget =
-        urlParams.has("latitude") &&
-        urlParams.has("longitude") &&
-        !!(urlParams.get("project_id") && urlParams.get("user_id"));
+      const hasUrlTarget = !!(urlParams.get("project_id") && urlParams.get("user_id"));
       if (hasUrlTarget && mode === "CHAINAGE") return;
 
       // Toggling Chainage mode on/off (via Dashboard's in-place mode
@@ -7993,8 +8119,8 @@ const MapContainer = forwardRef(({
           if (g) {
             const rId = p.road_id || p.ROAD_ID;
             const gId = p.gis_id || p.GIS_ID;
-            if (rId) clickedGeometriesCacheRef.current.set(String(rId), g);
-            if (gId) clickedGeometriesCacheRef.current.set(String(gId), g);
+            if (rId) setCapped(clickedGeometriesCacheRef.current, String(rId), g, 200);
+            if (gId) setCapped(clickedGeometriesCacheRef.current, String(gId), g, 200);
           }
         });
         // The previous highlight layer was just removed above — re-run the
@@ -8297,7 +8423,11 @@ const MapContainer = forwardRef(({
       if (data.alreadyExists) {
         showFeatureNotice({
           feature: "Chainage",
-          message: data.message || "Patch already exists. Please select it from the checkbox list.",
+          message: `${data.message || "Patch already exists. Please select it from the checkbox list."}${
+            data.projects?.length
+              ? ` Already in ${data.projects.map((pr) => `Project ${Math.round(Number(pr.project_id))}`).join(", ")}.`
+              : ""
+          }`,
           dedupeKey: `patch-exists|${city}|${roadId}|${Date.now()}`,
           autoDismissMs: 5000,
         });
@@ -8359,6 +8489,14 @@ const MapContainer = forwardRef(({
   // single-road form already uses, just once per road instead of once
   // total. Exposed to Dashboard via the ref (see useImperativeHandle).
   const handleCreateMultiRoadPatchRequest = useCallback(async (roadInfos) => {//chainage
+    if (chainageFeatureBlocked(city, chainageStatus, "patches")) {
+      showFeatureNotice({
+        feature: "Chainage",
+        message: chainageUnavailableMessage(city, chainageStatus.reason),
+        dedupeKey: `${city}|patches-unavailable|${Math.floor(Date.now() / 4000)}`,
+      });
+      return;
+    }
     const roads = Array.isArray(roadInfos) ? roadInfos : [];
     if (roads.length < 2) {
       showFeatureNotice({
@@ -8482,7 +8620,7 @@ const MapContainer = forwardRef(({
         autoDismissMs: 4500,
       });
     }
-  }, [city, showFeatureNotice]);//chainage
+  }, [city, chainageStatus, showFeatureNotice]);//chainage
   handleCreateMultiRoadPatchRequestRef.current = handleCreateMultiRoadPatchRequest; //chainage
 
   // Step 2: confirmed — same DB write as the single-road flow
@@ -9295,6 +9433,7 @@ const MapContainer = forwardRef(({
               key,
               patch_id: row.patch_id,
               road_id: row.road_id,
+              projects: row.projects || [],
             });
           }
         });
@@ -9466,7 +9605,7 @@ const MapContainer = forwardRef(({
     const lon = parseFloat(params.get("longitude"));
     const view = mapRef.current?.getView();
 
-    if (!isNaN(lat) && !isNaN(lon)) {
+    if (!isNaN(lat) && !isNaN(lon) && !entryPointRejectedRef.current) {
       const map = mapRef.current;
       const targetCoord = fromLonLat([lon, lat]);
 
@@ -9538,6 +9677,100 @@ const MapContainer = forwardRef(({
 
   }, [mapReady, location.search, mode, fieldTaskWardList]);
 
+  // KMC entry view. The ward in a KMC link is the officer's assignment; its
+  // lat/long is only a hint and can be missing or belong to another ward (a real
+  // link had ward 1 with a point inside ward 12, so the map opened on empty land
+  // and no roads showed). Decide the first view from the ward polygon.
+  // The decision itself lives in utils/kmcEntryView.js.
+  useEffect(() => {
+    if (!mapReady || mode !== "CHAINAGE") return;
+    const params = new URLSearchParams(location.search);
+    if (!params.get("project_id") || !params.get("user_id")) return;
+    const wardNum = Number(params.get("ward"));
+    const zoneNum = Number(params.get("zone"));
+    if (!params.get("ward") || !Number.isFinite(wardNum)) return;
+    const wardLayerName = (cityConfig[city.toLowerCase()] || {}).wardLayer;
+    if (!wardLayerName) return;
+    if (entryViewDoneForRef.current === location.search) return;
+
+    // "Done" is recorded only once the decision has been applied. It used to be set
+    // here, before the (slow) boundary download: if this effect was torn down while
+    // the download was running, the answer was dropped and never asked for again, and
+    // the officer was left on the whole-city view.
+    let cancelled = false;
+    (async () => {
+      const map = mapRef.current;
+      if (!map) return;
+      const view = map.getView();
+      let features = [];
+      for (let attempt = 0; attempt < 3 && !features.length; attempt += 1) {
+        try {
+          features = await fetchBoundaryFeatures(wardLayerName, view.getProjection());
+        } catch {
+          features = [];
+        }
+        if (cancelled) return;
+        if (!features.length && attempt < 2) await new Promise((resolve) => setTimeout(resolve, 2500));
+        if (cancelled) return;
+      }
+      if (!features.length) return; // no ward polygon: keep the map's own first view
+
+      const wardFeatures = features.filter((f) => {
+        const p = f.getProperties?.() || {};
+        const w = Number(p.ward_no);
+        const z = Number(p.zone_no);
+        return w === wardNum && (!Number.isFinite(zoneNum) || !Number.isFinite(z) || z === zoneNum);
+      });
+
+      const lat = parseFloat(params.get("latitude"));
+      const lon = parseFloat(params.get("longitude"));
+      const hasPoint = Number.isFinite(lat) && Number.isFinite(lon);
+      const coord = hasPoint ? fromLonLat([lon, lat]) : null;
+
+      const wardExtent = createEmpty();
+      let insideWard = false;
+      let distance = Infinity;
+      wardFeatures.forEach((f) => {
+        const g = f.getGeometry?.();
+        if (!g) return;
+        extend(wardExtent, g.getExtent());
+        if (!coord) return;
+        if (g.intersectsCoordinate?.(coord)) insideWard = true;
+        const closest = g.getClosestPoint?.(coord);
+        if (closest) distance = Math.min(distance, Math.hypot(closest[0] - coord[0], closest[1] - coord[1]));
+      });
+
+      const decision = chooseEntryView({
+        hasPoint,
+        wardKnown: wardFeatures.length > 0 && !isEmptyExtent(wardExtent),
+        insideWard,
+        distanceToWardM: distance,
+      });
+      entryViewDoneForRef.current = location.search;
+      if (decision === "none" || decision === "point") return; // the marker effect above handles "point"
+
+      if (decision === "ward-away") {
+        entryPointRejectedRef.current = true;
+        urlLocationMarkerSourceRef.current.clear();
+        showFeatureNotice({
+          feature: "Chainage",
+          message: `The location in this link is not in Ward ${wardNum}. Showing the roads of your assigned ward.`,
+          dedupeKey: `kmc-entry-away|${location.search}`,
+          autoDismissMs: 9000,
+        });
+      }
+      view.fit(wardExtent, {
+        padding: getAutoZoomPadding(false),
+        duration: 800,
+        maxZoom: 17,
+      });
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mapReady, mode, location.search, city]);
+
   const params = new URLSearchParams(location.search);//chainage
   const projectId = params.get("project_id");//chainage
   const userId = params.get("user_id");//chainage
@@ -9552,6 +9785,14 @@ const MapContainer = forwardRef(({
   //chainage
   const handleSubmitProjectPatches = async () => {
     try {
+      if (chainageFeatureBlocked(city, chainageStatus, "projects")) {
+        showFeatureNotice({
+          feature: "Chainage",
+          message: chainageUnavailableMessage(city, chainageStatus.reason),
+          dedupeKey: `${city}|projects-unavailable|${Math.floor(Date.now() / 4000)}`,
+        });
+        return;
+      }
       if (!projectId || !userId) {
         alert("Missing project_id or user_id");
         return;
@@ -9633,6 +9874,12 @@ const MapContainer = forwardRef(({
         // roadPatchSelections,
         patches: groupedData.patches,
       };
+
+      // KMC is Kanpur's municipal system; for any other city the local save above is the whole submit.
+      if (String(city).toLowerCase() !== "kanpur") {
+        alert("Patches saved to the project.");
+        return;
+      }
 
       // 4. Send the KMC payload through our backend so the KMC secret stays in
       // server/.env instead of being bundled into public browser JavaScript.
@@ -9842,6 +10089,7 @@ const MapContainer = forwardRef(({
           key,
           road_id: row.road_id,
           patch_id: row.patch_id,
+          projects: row.projects || [],
         });
       }
     });
@@ -10203,6 +10451,7 @@ const MapContainer = forwardRef(({
           otherCounts={otherLegendCounts}
           utilityCounts={utilityLegendCounts}
           lcluCounts={lcluLegendCounts}
+          lcluInfo={lcluInfo}
           extent={legendExtent}
           specializedColumnFilters={specializedColumnFilters}
           tableDataset={tableDataset}
@@ -10304,7 +10553,17 @@ const MapContainer = forwardRef(({
               <div className="patch-action-buttons">
                 <button
                   className="patch-action-btn patch-action-btn--create"
-                  onClick={() => setShowCreateChainageForm((v) => !v)}
+                  onClick={() => {
+                    if (chainageFeatureBlocked(city, chainageStatus, "patches")) {
+                      showFeatureNotice({
+                        feature: "Chainage",
+                        message: chainageUnavailableMessage(city, chainageStatus.reason),
+                        dedupeKey: `${city}|patches-unavailable|${Math.floor(Date.now() / 4000)}`,
+                      });
+                      return;
+                    }
+                    setShowCreateChainageForm((v) => !v);
+                  }}
                 >
                   {showCreateChainageForm ? "Close Create Patch" : "Create Patch"}
                 </button>
@@ -10428,7 +10687,10 @@ const MapContainer = forwardRef(({
                           checked={selectedPatches.includes(patch.key)}
                           onChange={() => handlePatchToggle(patch.key)}
                         />
-                        <span>{patch.patch_id}</span>
+                        <span>
+                          {patch.patch_id}
+                          <PatchProjects projects={patch.projects} myProjectId={isFieldTaskMode ? new URLSearchParams(location.search).get("project_id") : null} />
+                        </span>
                       </label>
                     ))}
                     {/* Show selected patches from other roads */}

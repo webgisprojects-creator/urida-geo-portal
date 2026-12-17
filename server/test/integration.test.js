@@ -419,12 +419,70 @@ test('a replaced token cannot be renewed, change a password or run admin request
   cookies.old = cookies.holder;
   await pause(1100);
   cookies.holder = authCookie(await call('/api/auth/profile', { as: 'holder' }));
+  // the owner has used the new token, so the old one is not the lost-reply case
+  assert.equal(await probe('holder'), 200);
+  await pool.query("UPDATE active_tokens SET last_activity_time = last_activity_time + interval '10 seconds' WHERE user_id = 'holder' AND status = 'active'");
   const again = await call('/api/auth/profile', { as: 'old' });
   assert.equal(again.status, 200, 'still accepted during the overlap');
   assert.equal(authCookie(again), undefined, 'but never renewed');
   assert.equal((await call('/api/admin/users', { as: 'old' })).status, 401);
   assert.equal((await send('/api/auth/change-password', 'old', 'POST', {})).status, 401);
   assert.equal((await call('/api/admin/users', { as: 'holder' })).status, 200);
+});
+
+test('a lost reply is recovered: the old token gets a fresh one while the new one is unused', async () => {
+  await addUser('lossy');
+  assert.equal((await login('lossy')).status, 200);
+  cookies.old = cookies.lossy;
+  await pause(1100);
+  const lost = authCookie(await call('/api/auth/profile', { as: 'lossy' }));
+  assert.ok(lost && lost !== cookies.old, 'renewed, but this reply never reaches the browser');
+  await pause(3200); // a retry sent within 3 s may have been sent before the new token could arrive
+  const retry = await call('/api/auth/profile', { as: 'old' });
+  assert.equal(retry.status, 200);
+  const fresh = authCookie(retry);
+  assert.ok(fresh && fresh !== lost && fresh !== cookies.old, 'a fresh token is issued');
+  cookies.lossy = fresh;
+  assert.equal(await probe('lossy'), 200);
+  assert.equal((await sessionsOf('lossy')).length, 1, 'the session was not ended');
+});
+
+test('an admin has no device limit', async () => {
+  await addUser('bigboss', { role: 'admin', city: null });
+  for (let n = 0; n < 50; n += 1) {
+    await openSession({
+      token: `admin-${n}`, userId: 'bigboss', issuedAt: new Date(Date.now() + n),
+      expiresAt: new Date(Date.now() + 60000),
+    }, null);
+  }
+  assert.equal((await login('bigboss')).status, 200); // would evict one if the limit of 50 applied
+  assert.equal((await sessionsOf('bigboss')).length, 51);
+});
+
+test('a session ended by a newer sign-in says why', async () => {
+  await addUser('evictee');
+  assert.equal((await login('evictee')).status, 200);
+  await openSession({
+    token: 'evictor-1', userId: 'evictee', issuedAt: new Date(Date.now() + 1000),
+    expiresAt: new Date(Date.now() + 60000),
+  }, 1);
+  const response = await call('/api/auth/profile', { as: 'evictee' });
+  assert.equal(response.status, 401);
+  assert.equal(response.json.reason, 'session_limit_evicted');
+});
+
+test('two tabs renewing at once get one new token, and the session goes on', async () => {
+  await addUser('twotabs');
+  assert.equal((await login('twotabs')).status, 200);
+  cookies.t0 = cookies.twotabs;
+  await pause(1100);
+  const [a, b] = await Promise.all([call('/api/auth/profile', { as: 't0' }), call('/api/auth/profile', { as: 't0' })]);
+  assert.deepEqual([a.status, b.status], [200, 200]);
+  const fresh = [authCookie(a), authCookie(b)].filter(Boolean);
+  assert.equal(fresh.length, 1, 'one token is issued, both tabs share the browser cookie');
+  cookies.twotabs = fresh[0];
+  assert.equal(await probe('twotabs'), 200);
+  assert.equal((await sessionsOf('twotabs')).length, 1);
 });
 
 test('a signed-out token cannot be used again', async () => {
@@ -442,4 +500,70 @@ test('wrong passwords sent together are all counted', async () => {
   const { rows } = await pool.query("SELECT failed_attempts, lock_until > now() AS locked FROM public.users WHERE username = 'guessed'");
   assert.deepEqual(rows[0], { failed_attempts: 5, locked: true });
   assert.equal((await login('guessed')).status, 429, 'the right password waits too');
+});
+
+const createPatch = (body) => send('/api/create-patch', 'boss', 'POST', { city: 'kanpur', road_id: 'RK1', ...body });
+const mapPatches = (user_id, project_id, patchIds) =>
+  send('/api/map-project-patches', 'boss', 'POST', { city: 'kanpur', project_id, user_id, patchIds });
+const mapped = async () =>
+  (await pool.query('SELECT project_id, user_id, patch_id FROM kanpur.project_table ORDER BY project_id, user_id, patch_id')).rows;
+
+test('create-patch refuses the same road and range written in another id style', async () => {
+  await login('boss');
+  const same = await createPatch({ startPoint: 0, endPoint: 130 });
+  assert.equal(same.status, 409);
+  assert.deepEqual([same.json.alreadyExists, same.json.patch_id], [true, 'RK1P0.0T130.0']);
+  const fresh = await createPatch({ startPoint: 20, endPoint: 60 });
+  assert.equal(fresh.status, 200);
+  assert.equal(fresh.json.patch_id, 'RK1P20T60');
+  const again = await createPatch({ startPoint: 20, endPoint: 60 });
+  assert.deepEqual([again.status, again.json.patch_id], [409, 'RK1P20T60']);
+});
+
+test('map-project-patches skips a patch another user already mapped to the same project', async () => {
+  await pool.query('DELETE FROM kanpur.project_table');
+  const first = await mapPatches('u1', 7, ['RK1P20T60']);
+  assert.deepEqual(first.json, { success: true });
+  const repeat = await mapPatches('u1', 7, ['RK1P20T60']);
+  assert.deepEqual(repeat.json, { success: true });
+  const other = await mapPatches('u2', 7, ['RK1P20T60', 'RK1P0.0T130.0']);
+  assert.deepEqual(other.json, { success: true, skipped: [{ patch_id: 'RK1P20T60', road_id: 'RK1', mapped_by: 'u1' }] });
+  const otherProject = await mapPatches('u2', 8, ['RK1P20T60']);
+  assert.deepEqual(otherProject.json, { success: true });
+  assert.deepEqual(await mapped(), [
+    { project_id: 7, user_id: 'u1', patch_id: 'RK1P20T60' },
+    { project_id: 7, user_id: 'u2', patch_id: 'RK1P0.0T130.0' },
+    { project_id: 8, user_id: 'u2', patch_id: 'RK1P20T60' },
+  ]);
+});
+
+// ---- KMC field-task sign-in ----
+test('the field-task sign-in lasts, is never renewed and tells the browser its idle limit', async () => {
+  await addUser('chainage', { city: null });
+  const signedIn = await login('chainage', { redirect: '/chainage?project_id=1' });
+  assert.equal(signedIn.status, 200);
+  const cookie = signedIn.headers.getSetCookie().find((c) => c.startsWith('auth_token='));
+  assert.equal(Number(/Max-Age=(\d+)/i.exec(cookie)[1]), 30 * 24 * 60 * 60);
+  await new Promise((resolve) => setTimeout(resolve, 1200)); // past SESSION_ROTATE_AFTER_MS
+  const profile = await call('/api/auth/profile', { as: 'chainage' });
+  assert.equal(profile.status, 200);
+  assert.equal(profile.headers.getSetCookie().some((c) => c.startsWith('auth_token=')), false);
+  assert.equal(profile.json.user.idle_ms, 30 * 60 * 1000);
+  assert.equal(profile.json.user.city, 'kanpur');
+  const other = await call('/api/road-networks/ghaziabad/dss/streetLight/rows?limit=1', { as: 'chainage' });
+  assert.equal(other.status, 403, 'no other city');
+});
+
+test('wrong passwords never lock the shared field-task account', async () => {
+  const redirect = '/chainage?project_id=1';
+  for (let i = 0; i < 6; i += 1) {
+    assert.equal((await login('chainage', { password: 'Wrong-9-password!', redirect })).status, 401);
+  }
+  assert.equal((await login('chainage', { redirect })).status, 200);
+});
+
+test('the old KMC link path leads to the field-task page with its query', async () => {
+  const response = await fetch(`${base}/login/Login2.html?project_id=5&zone=1&title=A%20B`, { redirect: 'manual' });
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.get('location'), '/chainage?project_id=5&zone=1&title=A%20B');
 });
