@@ -1,60 +1,42 @@
-import React, { useEffect, useState } from "react";
+import React from "react";
 
-// KMC project facts by project id. Shared by every patch row, so each project is fetched once.
-// A failed lookup is dropped from the cache so the next render can try again.
-const cache = new Map();
+// "093400917924P10.0T152.72" -> "10 – 152.72 m"
+const rangeOf = (patchId) => {
+  const m = /P([\d.]+)T([\d.]+)$/.exec(String(patchId || ""));
+  return m ? `${Number(m[1])} – ${Number(m[2])} m` : null;
+};
+const num = (id) => Math.round(Number(id));
 
-function loadProject(id) {
-  if (!cache.has(id)) {
-    const p = fetch(`/api/kmc/project-info/${encodeURIComponent(id)}`, { credentials: "include" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((body) => (body && body.found ? body.project : null))
-      .catch(() => null)
-      .then((project) => {
-        if (!project) cache.delete(id);
-        return project;
-      });
-    cache.set(id, p);
+// One short line per patch: its chainage range and who it belongs to. Project facts (stage, description, file no)
+// stay in the Project Info panel, so they are not repeated here.
+// projects: [{ project_id, user_id }] from /api/patches. Empty = created but never submitted.
+// myProjectId: the project in the KMC link (field-task mode only).
+export default function PatchProjects({ patchId, projects, myProjectId }) {
+  const list = projects || [];
+  const isMine = (p) => myProjectId != null && num(p.project_id) === Number(myProjectId);
+  const mine = list.some(isMine);
+  const others = list.filter((p) => !isMine(p));
+
+  let kind = "other";
+  let label;
+  if (!list.length) {
+    kind = "none";
+    label = "Not submitted";
+  } else if (mine) {
+    kind = "mine";
+    label = others.length ? `Your project ✓ +${others.length}` : "Your project ✓";
+  } else {
+    label = list.length === 1 ? `Project ${num(list[0].project_id)}` : `${list.length} projects`;
   }
-  return cache.get(id);
-}
+  const hover = list.map((p) => `Project ${num(p.project_id)} · KMC user ${p.user_id}`).join("\n");
+  const range = rangeOf(patchId);
 
-const projectLabel = (id) => `Project ${Math.round(Number(id))}`;
-
-function ProjectLine({ project, mine }) {
-  const [info, setInfo] = useState(null);
-  useEffect(() => {
-    let live = true;
-    loadProject(Math.round(Number(project.project_id))).then((p) => live && setInfo(p));
-    return () => {
-      live = false;
-    };
-  }, [project.project_id]);
-
-  const hover = [info?.file_no, info?.fy, info?.state, `KMC user ${project.user_id}`].filter(Boolean).join(" · ");
   return (
-    <span className={`patch-project${mine ? " patch-project-mine" : ""}`} title={hover}>
-      <span className="patch-project-head">
-        <b>{projectLabel(project.project_id)}</b>
-        {mine && <em className="patch-mine">Your project ✓</em>}
-        {info?.stage && <span className="patch-stage">{info.stage}</span>}
+    <span className="patch-meta">
+      {range && <span className="patch-range">{range}</span>}
+      <span className={`patch-pill patch-pill-${kind}`} title={hover || undefined}>
+        {label}
       </span>
-      {info?.description && <span className="patch-desc">{info.description}</span>}
     </span>
   );
-}
-
-// projects: [{ project_id, user_id }] from /api/patches. Empty = created but never submitted.
-// myProjectId: the project in the KMC link (field-task mode only); its patches get "Your project ✓".
-export default function PatchProjects({ projects, myProjectId }) {
-  if (!projects?.length) {
-    return <span className="patch-project patch-project-none">Not submitted to any project</span>;
-  }
-  return projects.map((p) => (
-    <ProjectLine
-      key={`${p.project_id}-${p.user_id}`}
-      project={p}
-      mine={myProjectId != null && Math.round(Number(p.project_id)) === Number(myProjectId)}
-    />
-  ));
 }
