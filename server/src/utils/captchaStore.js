@@ -17,7 +17,7 @@ const seal = (text) => {
 
 const unseal = (sealed) => {
   const data = Buffer.from(sealed, 'base64');
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key(), data.subarray(0, 12));
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key(), data.subarray(0, 12), { authTagLength: 16 });
   decipher.setAuthTag(data.subarray(12, 28));
   return Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]).toString('utf8');
 };
