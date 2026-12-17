@@ -17,8 +17,11 @@ export function getChainageCityConfig(city, status) {
   };
 }
 
-// True only when a status explicitly says the feature is off for a DISCOVERED city.
+// True only when a real status explicitly says the feature is off (never for Kanpur).
 export function chainageFeatureBlocked(city, status, feature) {
-  if (chainageCityConfig[String(city || "").toLowerCase()]) return false;
+  const key = String(city || "").toLowerCase();
+  if (key === "kanpur") return false; // the reference city is never gated
+  // A static city is only gated by a successful check (available), a discovered one by any real status.
+  if (chainageCityConfig[key] && !status?.available) return false;
   return !!status && !status.fallback && status.features?.[feature] === false;
 }

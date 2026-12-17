@@ -281,11 +281,20 @@ app.get('/robots.txt', (req, res) => {
   res.status(404).type('text/plain').send('Not found');
 });
 
+// The old KMC server's link path, in case only the address in a link is changed.
+app.get('/login/Login2.html', (req, res) => {
+  const at = req.originalUrl.indexOf('?');
+  res.redirect(302, `/chainage${at < 0 ? '' : req.originalUrl.slice(at)}`);
+});
+
 if (hasClientBuild) {
   app.use(express.static(clientBuildPath));
   ['/home', '/dashboard', '/dss', '/admin'].forEach((routePath) => {
     app.get(routePath, tryVerifyToken, (req, res) => {
-      if (!req.user) return res.redirect('/');
+      if (!req.user) {
+        // A field-task link must survive the sign-in.
+        return res.redirect(req.query.mode === 'CHAINAGE' ? `/?redirect=${encodeURIComponent(req.originalUrl)}` : '/');
+      }
       return res.sendFile(clientIndexPath);
     });
   });

@@ -1,6 +1,7 @@
 /* Login and session bootstrap for URIDA portal users. */
 import React, { useState, useEffect, useRef } from "react";
 import "./LoginPage.css";
+import { isLocalPath, pendingFieldTask } from "../../utils/fieldTaskLink";
 
 const cmYogi = require("../../assets/Login/CM-Yogi-PNG.png");
 // The client's CM Grids photos, one per file, in showcase order.
@@ -44,7 +45,8 @@ const APP_VERSION = "26.7.10";
 const API_BASE_URL = "/api/auth";
 
 export default function LoginPage() {
-  const [showLogin, setShowLogin] = useState(false);
+  // An officer arriving from a KMC link gets the sign-in form straight away.
+  const [showLogin, setShowLogin] = useState(() => Boolean(pendingFieldTask(window.location.search)));
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -232,12 +234,7 @@ export default function LoginPage() {
       const params = new URLSearchParams(window.location.search);
       const redirect = params.get("redirect");
 
-      const safeRedirect =
-        redirect &&
-        redirect.startsWith("/") &&
-        !redirect.startsWith("//")
-          ? redirect
-          : null;
+      const safeRedirect = isLocalPath(redirect) ? redirect : null;
 
       // A temporary (admin-reset) password must not land the user straight
       // in the dashboard — see App.js's Protected guard, which enforces

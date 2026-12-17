@@ -34,6 +34,8 @@ test("feature gating only for discovered cities with explicit false", () => {
   expect(chainageFeatureBlocked("pune", st, "patches")).toBe(true);
   expect(chainageFeatureBlocked("pune", st, "projects")).toBe(false);
   expect(chainageFeatureBlocked("kanpur", st, "patches")).toBe(false);
+  expect(chainageFeatureBlocked("ghaziabad", st, "patches")).toBe(true); // static city, measured as missing
+  expect(chainageFeatureBlocked("ghaziabad", { ...st, available: false }, "patches")).toBe(false); // failed check never blocks
   expect(chainageFeatureBlocked("pune", null, "patches")).toBe(false);
 });
 

@@ -32,8 +32,10 @@ const idleTimeoutMs = IDLE_MS;
 // the session at the global 15-minute default well before the client's own
 // UI expects it to, logging a mid-task field worker out without warning.
 const fieldTaskIdleTimeoutMs = FIELD_TASK_IDLE_MS;
+const isFieldTaskUser = (username) =>
+  fieldTaskUsernames().has(String(username || "").toLowerCase().trim());
 const getIdleTimeoutMsForUser = (username) =>
-  fieldTaskUsernames().has(String(username || "").toLowerCase().trim())
+  isFieldTaskUser(username)
     ? fieldTaskIdleTimeoutMs
     : idleTimeoutMs;
 let activeTokensReady = false;
@@ -316,7 +318,7 @@ export const endSession = async (token, status) => {
 // Replaces the token of a session that is in use, once it is old enough. Returns
 // { token, lifetimeMs }, or null if nothing had to change.
 export const rotateSession = async (token, claims) => {
-  if (!token || !claims?.iat) return null;
+  if (!token || !claims?.iat || isFieldTaskUser(claims.username)) return null;
   const due = Date.now() - claims.iat * 1000 >= ROTATE_AFTER_MS;
   await ensureActiveTokensTable();
   const oldHash = hashToken(token);
@@ -681,7 +683,7 @@ export async function runActiveTokensExpiryCheck() {
       `UPDATE active_tokens
        SET status = 'inactivated'
        WHERE status = 'active'
-         AND last_activity_time < $1`,
+         AND (last_activity_time < $1 OR expires_at < now())`,
       [idleCutoff]
     );
     if ((idleResult.rowCount || 0) > 0) {
