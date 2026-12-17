@@ -321,6 +321,21 @@ router.get("/api/patch-preview/:city/:roadId", verifyToken, async (req, res) => 
     }
 });
 
+// Projects (and officers) a patch was already submitted under, so a duplicate
+// range tells the officer where the existing patch came from.
+async function findPatchProjects(db, schema, roadId, patchId) {
+    try {
+        const r = await db.query(
+            `SELECT DISTINCT project_id, user_id FROM ${schema}.project_table
+             WHERE road_id = $1 AND patch_id = $2 ORDER BY project_id`,
+            [roadId, patchId]
+        );
+        return r.rows;
+    } catch {
+        return [];
+    }
+}
+
 router.post("/api/create-patch", verifyToken, async (req, res) => {
     const { city, road_id, startPoint, endPoint } = req.body;
 
@@ -358,12 +373,14 @@ router.post("/api/create-patch", verifyToken, async (req, res) => {
 );
 
 if (existingPatchRes.rows.length > 0) {
+    const projects = await findPatchProjects(client, cfg.schema, road_id, patchId);
     await client.query("ROLLBACK");
 
     return res.status(409).json({
         success: false,
         alreadyExists: true,
         patch_id: patchId,
+        projects,
         message: "Patch already exists. Please select it from the checkbox list."
     });
 }
@@ -375,11 +392,13 @@ if (existingPatchRes.rows.length > 0) {
         );
         const samePatchId = findPatchWithSameRange(roadPatchesRes.rows.map((r) => r.patch_id), start, end);
         if (samePatchId) {
+            const projects = await findPatchProjects(client, cfg.schema, road_id, samePatchId);
             await client.query("ROLLBACK");
             return res.status(409).json({
                 success: false,
                 alreadyExists: true,
                 patch_id: samePatchId,
+                projects,
                 message: "Patch already exists. Please select it from the checkbox list."
             });
         }
@@ -457,10 +476,19 @@ router.get("/api/patches/:city/:roadId", verifyToken, async (req, res) => {
     if (!cfg) return;
 
     try {
+        // projects: every (project_id, user_id) this patch was submitted under; [] = created, never submitted.
         const query = `
-        SELECT patch_id, segment_id, ST_AsGeoJSON(geom) AS geom
-        FROM ${cfg.schema}.patch_table
-        WHERE road_id = $1
+        SELECT p.patch_id, p.segment_id, ST_AsGeoJSON(p.geom) AS geom,
+               COALESCE(pr.projects, '[]'::jsonb) AS projects
+        FROM ${cfg.schema}.patch_table p
+        LEFT JOIN (
+            SELECT patch_id,
+                   jsonb_agg(DISTINCT jsonb_build_object('project_id', project_id, 'user_id', user_id)) AS projects
+            FROM ${cfg.schema}.project_table
+            WHERE road_id = $1
+            GROUP BY patch_id
+        ) pr ON pr.patch_id = p.patch_id
+        WHERE p.road_id = $1
     `;
 
         const result = await pool1.query(query, [roadId]);

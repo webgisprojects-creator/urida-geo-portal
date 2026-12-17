@@ -8408,7 +8408,11 @@ const MapContainer = forwardRef(({
       if (data.alreadyExists) {
         showFeatureNotice({
           feature: "Chainage",
-          message: data.message || "Patch already exists. Please select it from the checkbox list.",
+          message: `${data.message || "Patch already exists. Please select it from the checkbox list."}${
+            data.projects?.length
+              ? ` Already in ${data.projects.map((pr) => `Project ${Math.round(Number(pr.project_id))} (Officer ${pr.user_id})`).join(", ")}.`
+              : ""
+          }`,
           dedupeKey: `patch-exists|${city}|${roadId}|${Date.now()}`,
           autoDismissMs: 5000,
         });
@@ -9414,6 +9418,7 @@ const MapContainer = forwardRef(({
               key,
               patch_id: row.patch_id,
               road_id: row.road_id,
+              projects: row.projects || [],
             });
           }
         });
@@ -10069,6 +10074,7 @@ const MapContainer = forwardRef(({
           key,
           road_id: row.road_id,
           patch_id: row.patch_id,
+          projects: row.projects || [],
         });
       }
     });
@@ -10666,7 +10672,14 @@ const MapContainer = forwardRef(({
                           checked={selectedPatches.includes(patch.key)}
                           onChange={() => handlePatchToggle(patch.key)}
                         />
-                        <span>{patch.patch_id}</span>
+                        <span>
+                          {patch.patch_id}
+                          <small style={{ display: "block", opacity: 0.75 }}>
+                            {patch.projects?.length
+                              ? patch.projects.map((pr) => `Project ${Math.round(Number(pr.project_id))} · Officer ${pr.user_id}`).join(", ")
+                              : "Not submitted to any project"}
+                          </small>
+                        </span>
                       </label>
                     ))}
                     {/* Show selected patches from other roads */}

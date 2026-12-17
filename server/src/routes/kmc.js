@@ -5,6 +5,9 @@ import { pool } from "../config/db.js";
 import { chainageDbConfig } from "./chainage.js";
 import { projectInfoHandler } from "../services/kmcProjects.js";
 
+// 'legacy_imported' = project copied from the old 103 server, already handled there; never send it to KMC again.
+const KMC_DONE_STATUSES = ["synced", "legacy_imported"];
+
 const router = express.Router();
 
 const DEFAULT_KMC_WRITE_URL = "https://kmc.igilesolutions.com/api/v1/writedata";
@@ -115,7 +118,7 @@ router.post("/api/kmc/submit-project-patches", verifyToken, async (req, res) => 
       let allRowsSynced = statusRes.rows.length > 0;
       for (const row of statusRes.rows) {
         rowCountByPatch.set(row.patch_id, (rowCountByPatch.get(row.patch_id) || 0) + 1);
-        if (row.kmc_sync_status !== "synced") allRowsSynced = false;
+        if (!KMC_DONE_STATUSES.includes(row.kmc_sync_status)) allRowsSynced = false;
       }
       const everyPatchHasRows = patchIds.every((id) => rowCountByPatch.has(id));
       if (allRowsSynced && everyPatchHasRows) {
@@ -249,11 +252,12 @@ router.get("/api/kmc/pending-submissions", verifyToken, verifyRole("admin"), asy
          array_agg(pt.segment_id ORDER BY CAST(split_part(pt.segment_id, 'S', 2) AS NUMERIC)) AS segments
        FROM ${cfg.schema}.project_table pr
        JOIN ${cfg.schema}.patch_table pt ON pt.patch_id = pr.patch_id AND pt.road_id = pr.road_id
-       WHERE pr.kmc_sync_status != 'synced'
+       WHERE pr.kmc_sync_status <> ALL($1::text[])
        GROUP BY pr.project_id, pr.user_id, pr.patch_id, pr.road_id,
                 pr.kmc_sync_status, pr.kmc_attempts, pr.kmc_synced_at, pr.kmc_response, pr.created_at
        ORDER BY pr.created_at DESC
-       LIMIT 200`
+       LIMIT 200`,
+      [KMC_DONE_STATUSES]
     );
     res.json({ city, count: rows.length, submissions: rows });
   } catch (err) {
