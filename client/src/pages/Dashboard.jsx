@@ -1959,6 +1959,12 @@ const dssIndexOfLast =
     }));
     (mapRef.current?.map || mapRef.current?.instance)?.updateSize?.();
   }, [mode, isFieldTaskMode, fieldTaskDefaultFilter, clearDssDisplayState]);
+
+  // Chainage: once ONE road is selected, the map and the chainage panel are the work area. A table of a single
+  // road should not take a third of the screen, so it collapses to its title bar (the officer can expand it).
+  useEffect(() => {
+    if (mode === "CHAINAGE" && selectedRoadId) setIsTableMinimized(true);
+  }, [mode, selectedRoadId]);
   const handleChartPanelChartClick = useCallback((col, val) => {
     if (val) handleColumnFilterChange(col, [val]);
     else handleColumnFilterChange(col, []);
