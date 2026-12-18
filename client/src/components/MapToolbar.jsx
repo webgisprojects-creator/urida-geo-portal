@@ -177,6 +177,14 @@ const MapToolbar = ({
     if (!wasActive) activate?.();
   };
 
+  // For view-only panels (Base Maps, Search): close the other toolbar panels but do NOT run onToolSwitch,
+  // which clears the selected road, zoom filter, table, chainage panel and mode. Opening these panels
+  // must never throw the officer's work away.
+  const openPanelOnly = (wasActive, activate) => {
+    closeLocalTools();
+    if (!wasActive) activate?.();
+  };
+
   const toggleRoadFilter = () =>
     openExclusive(showRoadNetworkPanel, () => onToggleRoadNetworkPanel(true));
 
@@ -1233,7 +1241,7 @@ const MapToolbar = ({
         <div style={{ position: "relative" }}>
           <button
             className="map-btn"
-            onClick={() => openExclusive(controlsVisible, () => setControlsVisible(true), { keepDssMode: true })}
+            onClick={() => openPanelOnly(controlsVisible, () => setControlsVisible(true))}
             title="Switch Basemap"
           >
             <i className="fas fa-layer-group" />
@@ -1533,7 +1541,7 @@ const MapToolbar = ({
           {/* THE BUTTON */}
           <button
             className="map-btn wide-btn right-btn"
-            onClick={() => openExclusive(showSearchBox, () => handleSearchClick(), { keepDssMode: true })}
+            onClick={() => openPanelOnly(showSearchBox, () => handleSearchClick())}
           >
             <i className="fas fa-search" />
             <span>Search</span>
