@@ -80,3 +80,10 @@ URIDA_Production_Server_Baseline_Report.xlsx
 # ─── Ad-hoc local testing (Playwright E2E, perf logging scripts) ──
 testing/
 
+
+# ─── local audit / browser-test tool output (never commit) ──
+.impeccable/
+.playwright-mcp/
+test-results/
+/preview-*.png
+/bm*.png
