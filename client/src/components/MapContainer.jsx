@@ -1245,6 +1245,9 @@ const MapContainer = forwardRef(({
 }, ref) => {
   const mapElement = useRef(null);
   const mapRef = useRef(null);
+  // Read inside effects that must NOT re-run when the basemap changes (switching basemaps must keep zoom, centre and selection).
+  const baseMapRef = useRef(baseMap);
+  baseMapRef.current = baseMap;
   const [mapReady, setMapReady] = useState(false);
   const [coordText, setCoordText] = useState("0.0000, 0.0000");
   const [legendPos, setLegendPos] = useState({ top: 10, left: 10 });
@@ -8007,7 +8010,7 @@ const MapContainer = forwardRef(({
         view.fit(fitExtent, {
           padding: getAutoZoomPadding(false),
           duration: 800,
-          maxZoom: baseMap === "satellite" ? SATELLITE_MAX_ZOOM : 18,
+          maxZoom: baseMapRef.current === "satellite" ? SATELLITE_MAX_ZOOM : 18,
         });
       }
       return;
@@ -8152,7 +8155,7 @@ const MapContainer = forwardRef(({
           const maxZoom = isMobileView
             ? (isIdentifierFilter ? 18 : 16)
             : (isIdentifierFilter ? 20 : 18);
-          const cappedMaxZoom = baseMap === "satellite"
+          const cappedMaxZoom = baseMapRef.current === "satellite"
             ? Math.min(maxZoom, SATELLITE_MAX_ZOOM)
             : maxZoom;
           if (map?.updateSize) {
@@ -8181,7 +8184,7 @@ const MapContainer = forwardRef(({
     return () => {
       if (autoZoomDetailsAbortRef.current) autoZoomDetailsAbortRef.current.abort();
     };
-  }, [zoomFilter, city, isMobileView, baseMap, location.search, mode, activeDssLayer]);
+  }, [zoomFilter, city, isMobileView, location.search, mode, activeDssLayer]);
 
 
   //chainage
@@ -10689,7 +10692,7 @@ const MapContainer = forwardRef(({
                         />
                         <span className="patch-info">
                           <span className="patch-id">{patch.patch_id}</span>
-                          <PatchProjects projects={patch.projects} myProjectId={isFieldTaskMode ? new URLSearchParams(location.search).get("project_id") : null} />
+                          <PatchProjects patchId={patch.patch_id} projects={patch.projects} myProjectId={isFieldTaskMode ? new URLSearchParams(location.search).get("project_id") : null} />
                         </span>
                       </label>
                     ))}
