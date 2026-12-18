@@ -3519,20 +3519,32 @@ right-btn {
    internally once the table is open, so it never visually extends behind
    the table in the first place. */
 .road-panel.table-open {
-  max-height: calc(100vh - 190px - 320px);
-  display: flex;
-  flex-direction: column;
+  /* Never shorter than ~230px, so the road details and the Create/View Patches buttons stay reachable
+     even on a 768px-high screen. The whole panel scrolls as ONE area; the header stays on top. */
+  max-height: max(230px, calc(100vh - 190px - 320px));
+  overflow-y: auto;
 }
 
-.road-panel.table-open .road-panel-body {
+/* Table collapsed to its title bar (or no table): keep the panel above that bar instead of running behind it. */
+.road-panel:not(.table-open) {
+  /* The panel's top differs per breakpoint (190-235px); 250px is the safe worst case. One fixed anchor comes in Phase 3. */
+  max-height: calc(100vh - 250px - 110px);
   overflow-y: auto;
-  flex: 1;
-  min-height: 0;
+}
+
+/* Header (title, minimise, close) stays visible while the rest scrolls. */
+.road-panel .road-panel-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  /* same blue as the panel gradient, solid enough that scrolled text does not show through the header */
+  background: rgba(60, 130, 215, 0.96);
+  border-radius: 16px 16px 0 0;
 }
 
 @media (max-width: 768px) {
   .road-panel.table-open {
-    max-height: calc(100vh - 190px - 260px);
+    max-height: max(200px, calc(100vh - 190px - 260px));
   }
 }
 
